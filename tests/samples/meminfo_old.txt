@@ -1,0 +1,19 @@
+Applications Memory Usage (in Kilobytes):
+Uptime: 1000 Realtime: 1000
+
+** MEMINFO in pid 900 [com.example.old] **
+                   Pss  Private  Private  Swapped     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty     Size    Alloc     Free
+                ------   ------   ------   ------   ------   ------   ------
+   .so mmap       500       40      100        0
+        TOTAL     9000     4000      800      300     2000     1500      500
+
+ App Summary
+                       Pss(KB)
+                        ------
+           Java Heap:     1000
+         Native Heap:     2000
+       Private Other:      500
+              System:     4200
+
+               TOTAL:     9000      TOTAL SWAP (KB):      300

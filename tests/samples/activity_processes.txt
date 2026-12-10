@@ -1,0 +1,15 @@
+ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)
+  All known processes:
+  *APP* UID 10345 ProcessRecord{1a2b3c 20193:dev.hacore.android:ha/u0a345}
+    user #0 uid=10345 gids={3003}
+    oom adj: max=1001 curRaw=200 setRaw=200 cur=200 set=200
+    curProcState=4 mRepProcState=4 setProcState=4 lastStateTime=-1h2m3s0ms
+    cached=false empty=false
+    mHasForegroundServices=true
+  *APP* UID 10345 ProcessRecord{4d5e6f 20100:dev.hacore.android/u0a345}
+    oom adj: max=1001 curRaw=905 setRaw=905 cur=905 set=905
+    curProcState=19 mRepProcState=19 setProcState=19
+    cached=true empty=true
+
+  Process LRU list (sorted by oom_adj, 150 total, non-act at 3, non-svc at 3):
+    Proc # 0: fg     T/A/TOP  LCMNFUAT  t: 0 1000:com.android.launcher/u0a1 (top-activity)

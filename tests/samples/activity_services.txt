@@ -1,0 +1,13 @@
+ACTIVITY MANAGER SERVICES (dumpsys activity services)
+  User 0 active services:
+  * ServiceRecord{aaa111 u0 dev.hacore.android/.CoreService}
+    intent={cmp=dev.hacore.android/.CoreService}
+    packageName=dev.hacore.android
+    processName=dev.hacore.android:ha
+    app=ProcessRecord{1a2b3c 20193:dev.hacore.android:ha/u0a345}
+    createTime=-1h2m startingBgTimeout=--
+    startRequested=true delayedStop=false stopIfKilled=false
+    isForeground=true foregroundId=1 types=0x00000001 foregroundNoti=Notification(channel=ha)
+  * ServiceRecord{bbb222 u0 dev.hacore.android/.IdleService}
+    app=null
+    created=-5m started=false connections=0

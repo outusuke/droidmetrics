@@ -1,0 +1,15 @@
+** MEMINFO in pid 20193 [dev.hacore.android:ha] **
+                   Pss  Private  Private  SwapPss      Rss     Heap     Heap     Heap
+                 Total    Dirty    Clean    Dirty    Total     Size    Alloc     Free
+  Native Heap     8540     8520        0    98734     9576   125460   105913    15340
+  Unknown        26881    26864        0   171843    27300
+        TOTAL   320230    36796     5492   277225    88752   130779   108160    18412
+ App Summary
+           Java Heap:        0                           6312
+         Native Heap:     8520                           9576
+                Code:     6580                          44108
+               Stack:      264                            268
+            Graphics:        0                              0
+       Private Other:    26924
+              System:   277942
+           TOTAL PSS:   320230            TOTAL RSS:    88752       TOTAL SWAP PSS:   277225

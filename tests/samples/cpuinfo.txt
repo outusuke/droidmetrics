@@ -1,0 +1,8 @@
+Load: 8.32 / 7.9 / 7.51
+CPU usage from 65244ms to 5236ms ago (2026-12-10 14:30:00.000 to 2026-12-10 14:31:00.000) with 99% awake:
+  112% 20193/dev.hacore.android:ha: 90% user + 22% kernel / faults: 5021 minor 12 major
+  8.1% 1650/system_server: 5% user + 3.1% kernel
+    3% 1700/ActivityManager: 2% user + 1% kernel
+ +0% 30111/kworker/u16:3: 0% user + 0% kernel
+ -0.1% 29999/logcat: 0% user + 0.1% kernel
+18% TOTAL: 11% user + 6% kernel + 0.5% iowait + 0.3% irq + 0.2% softirq

@@ -1,0 +1,102 @@
+# Droid Metrics
+
+A GTK4 front end for `adb` that shows Android memory, CPU, battery, thermal and process state. It
+runs on the PC and talks to the phone over USB or wireless debugging.
+
+## Requirements
+
+- Python 3.10+
+- GTK 4 (4.6 or later; developed on 4.14)
+- PyGObject with Cairo support
+- `adb` (Android platform-tools)
+- libadwaita (optional, used for styling if present)
+- pytest 7+ (tests only)
+
+Distribution packages are the easiest way to get GTK and PyGObject:
+
+| System | Command |
+|---|---|
+| Debian, Ubuntu | `sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 adb python3-pytest` |
+| Fedora | `sudo dnf install python3-gobject python3-cairo gtk4 libadwaita android-tools python3-pytest` |
+| Arch | `sudo pacman -S python-gobject python-cairo gtk4 libadwaita android-tools python-pytest` |
+
+`requirements.txt` lists the Python packages if you prefer pip; GTK itself still comes from the
+system.
+
+## Run
+
+From this directory (or give the full path to `run.py` from anywhere):
+
+    ./run.py          # or: python3 run.py
+
+Use the system Python. A separately installed Python (pyenv, conda, `/usr/local`) usually cannot
+import the distribution's `gi` module.
+
+`adb` is taken from `$ADB`, then `PATH`, then the Android SDK's `platform-tools`.
+
+## Connect the phone
+
+Enable Developer options, then either:
+
+- **USB:** turn on USB debugging, plug in, and accept the prompt on the phone. If the device shows
+  "no permissions" on Linux, install your distribution's Android udev rules.
+- **Wireless (Android 11+):** turn on Wireless debugging and use the app's "Wireless…" button. Pair
+  once with the pairing address and code, then connect with the address on the main Wireless
+  debugging screen.
+
+## Reading the memory numbers
+
+| Label | Source | Includes swapped memory | Shared pages |
+|---|---|---|---|
+| RSS according to ps | `ps` | No | Counted in full |
+| Resident (RSS) | `dumpsys meminfo` | No | Counted in full |
+| Swapped (SwapPss) | `dumpsys meminfo` | Only swapped memory | Proportional |
+| Total (RSS + swapped) | computed | Yes | Mixed, so approximate |
+| PSS total | `dumpsys meminfo` | Yes (SwapPss) | Proportional |
+
+- Android Settings counts swapped memory and generally shows an average over time, so compare it
+  with PSS total. It will not match exactly, and vendors differ.
+- The App Summary **System** row is PSS total minus private memory. It therefore contains SwapPss:
+  in a dump with 320,230 kB PSS and 277,225 kB SwapPss, System is 277,942 kB, almost all of it the
+  app's own swapped memory.
+- "MB" is Android's kB divided by 1000. The exact kB value is shown under each figure.
+
+## Processes
+
+Pick one process, or "(all processes)" for a package with several, such as `app` and `app:ha`.
+Native processes, such as `hass` inside Termux, are listed by executable name (`python3…`); search
+for `hass` to find it, and hover to see the command line. They have no Process state page.
+
+History is kept while the app runs, for processes you have selected, up to 600 samples each. It
+only grows while the process is selected.
+
+## What it runs
+
+Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected process, and
+`dumpsys cpuinfo`. The Battery, Thermal and Process state pages add `battery`, `thermalservice`,
+and `activity processes|services <package>` while open.
+
+The System RAM page needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
+It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats and
+procstats are never called.
+
+## Tests
+
+    python3 -m pytest -v
+
+`tests/test_parsers.py` covers the parsers and `tests/test_adb.py` the command scoping and error
+handling. Neither needs GTK or a phone.
+
+`meminfo_ha.txt` is a real (trimmed) dump. **The other files in `tests/samples/` are hand-written
+from the formats in Android's source, not captured from a device.** To check against your phone,
+replace them with real output and run the tests again (the assertions on specific values will need
+updating):
+
+    adb shell dumpsys meminfo > tests/samples/meminfo_system.txt
+    adb shell dumpsys cpuinfo > tests/samples/cpuinfo.txt
+    adb shell dumpsys battery > tests/samples/battery.txt
+    adb shell dumpsys thermalservice > tests/samples/thermal.txt
+    adb shell dumpsys activity processes dev.hacore.android > tests/samples/activity_processes.txt
+    adb shell dumpsys activity services dev.hacore.android > tests/samples/activity_services.txt
+
+Real dumps contain package names and other device details, so review them before sharing.

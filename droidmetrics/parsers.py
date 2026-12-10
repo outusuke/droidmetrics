@@ -1,0 +1,456 @@
+"""Pure parsers for adb output. Sizes are kB as Android reports them; missing values are None."""
+
+import re
+from dataclasses import dataclass, field
+
+
+def _int(text):
+    if text is None:
+        return None
+    try:
+        return int(str(text).replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _float(text):
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return None
+    return value if value == value else None  # drops NaN
+
+
+def _bool(text):
+    return {"true": True, "false": False}.get(text)
+
+
+def _find(pattern, text, flags=re.M):
+    match = re.search(pattern, text, flags)
+    return match.group(1) if match else None
+
+
+@dataclass
+class DeviceInfo:
+    serial: str
+    state: str
+    model: str | None = None
+
+
+def parse_devices(text):
+    devices = []
+    listing = False
+    for line in text.splitlines():
+        if line.startswith("List of devices"):
+            listing = True
+            continue
+        parts = line.split()
+        if not listing or len(parts) < 2 or line.startswith("*"):
+            continue
+        state = "no permissions" if parts[1] == "no" else parts[1]
+        devices.append(DeviceInfo(parts[0], state, _find(r"\bmodel:(\S+)", line)))
+    return devices
+
+
+@dataclass
+class Process:
+    pid: int
+    rss: int | None
+    name: str
+    cmdline: str
+
+    @property
+    def package(self):
+        base = self.name.split(":")[0]
+        is_app = "." in base and "/" not in self.cmdline.split()[0] and " " not in self.cmdline
+        return base if is_app else None
+
+
+def parse_ps(text):
+    """Parses `ps -A -o PID,RSS,ARGS`; kernel threads are skipped."""
+    processes = []
+    for line in text.splitlines():
+        match = re.match(r"\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$", line)
+        if not match:
+            continue
+        pid, rss, cmdline = int(match[1]), int(match[2]), match[3]
+        if rss == 0 or cmdline.startswith("["):
+            continue
+        name = cmdline.split()[0].rsplit("/", 1)[-1]
+        processes.append(Process(pid, rss, name, cmdline))
+    return processes
+
+
+@dataclass
+class ProcessMemory:
+    pid: int | None = None
+    name: str | None = None
+    pss_total: int | None = None
+    private_dirty: int | None = None
+    private_clean: int | None = None
+    swap_pss: int | None = None
+    swap: int | None = None  # only on kernels without SwapPss
+    rss_total: int | None = None
+    java_heap: int | None = None
+    native_heap: int | None = None
+    code: int | None = None
+    stack: int | None = None
+    graphics: int | None = None
+    private_other: int | None = None
+    system: int | None = None
+    summary_rss: dict = field(default_factory=dict)
+
+    @property
+    def swapped(self):
+        return self.swap_pss if self.swap_pss is not None else self.swap
+
+    @property
+    def resident_plus_swapped(self):
+        if self.rss_total is None or self.swapped is None:
+            return None
+        return self.rss_total + self.swapped
+
+
+_SUMMARY_FIELDS = {
+    "Java Heap": "java_heap",
+    "Native Heap": "native_heap",
+    "Code": "code",
+    "Stack": "stack",
+    "Graphics": "graphics",
+    "Private Other": "private_other",
+    "System": "system",
+}
+
+
+def _table_columns(top, bottom):
+    """Column names come from the two header lines, so extra or absent columns don't shift values."""
+    return [f"{a} {b}".lower() for a, b in zip(top.split(), bottom.split())]
+
+
+def _parse_meminfo_block(block, memory):
+    lines = block.splitlines()
+    columns, totals = [], {}
+    in_summary = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if not columns and stripped.startswith("Pss ") and index + 1 < len(lines):
+            columns = _table_columns(stripped, lines[index + 1])
+        elif stripped == "App Summary":
+            in_summary = True
+        elif not in_summary and re.match(r"TOTAL\s+\d", stripped):
+            totals = dict(zip(columns, map(int, re.findall(r"\d+", stripped))))
+        elif in_summary:
+            match = re.match(r"([A-Z][A-Za-z ]+):\s*(\d+)(?:\s+(\d+))?$", stripped)
+            if match and match[1] in _SUMMARY_FIELDS:
+                setattr(memory, _SUMMARY_FIELDS[match[1]], int(match[2]))
+                if match[3]:
+                    memory.summary_rss[_SUMMARY_FIELDS[match[1]]] = int(match[3])
+
+    def column(*prefixes):
+        return next((v for k, v in totals.items() if k.startswith(prefixes)), None)
+
+    def summary_total(label):
+        return _int(_find(rf"\b{label}:\s*(\d+)", block))
+
+    def first(*values):
+        return next((v for v in values if v is not None), None)
+
+    memory.pss_total = first(summary_total("TOTAL PSS"), column("pss total"), summary_total("TOTAL"))
+    memory.rss_total = first(summary_total("TOTAL RSS"), column("rss"))
+    memory.private_dirty = column("private dirty")
+    memory.private_clean = column("private clean")
+    memory.swap_pss = first(summary_total("TOTAL SWAP PSS"), column("swappss"))
+    if memory.swap_pss is None:
+        memory.swap = first(summary_total(r"TOTAL SWAP \(KB\)"), column("swap"))
+    return memory
+
+
+def parse_meminfo(text):
+    """Returns one ProcessMemory per process in `dumpsys meminfo <pid|package>` output."""
+    headers = list(re.finditer(r"\*\* MEMINFO in pid (\d+) \[(.*?)\] \*\*", text))
+    if not headers:
+        # Native processes are dumped without the "** MEMINFO" banner.
+        memory = _parse_meminfo_block(text, ProcessMemory())
+        found = memory.pss_total is not None or memory.rss_total is not None
+        return [memory] if found else []
+    results = []
+    for index, header in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else len(text)
+        memory = ProcessMemory(pid=int(header[1]), name=header[2])
+        results.append(_parse_meminfo_block(text[header.end():end], memory))
+    return results
+
+
+@dataclass
+class SystemMemory:
+    total: int | None = None
+    free: int | None = None
+    cached_pss: int | None = None
+    cached_kernel: int | None = None
+    truly_free: int | None = None
+    used: int | None = None
+    used_pss: int | None = None
+    kernel: int | None = None
+    lost: int | None = None
+    zram_physical: int | None = None
+    zram_in_swap: int | None = None
+    swap_total: int | None = None
+    status: str | None = None
+
+
+def parse_system_meminfo(text):
+    size = r"(-?[\d,]+)\s*(?:K|kB)"
+
+    def value(pattern):
+        return _int(_find(pattern.replace("N", size), text))
+
+    return SystemMemory(
+        total=value(r"Total RAM:\s*N"),
+        status=_find(r"Total RAM:.*\(status (\w+)", text),
+        free=value(r"Free RAM:\s*N"),
+        cached_pss=value(r"Free RAM:.*?N cached pss"),
+        cached_kernel=value(r"Free RAM:.*?N cached kernel"),
+        truly_free=value(r"Free RAM:.*?N free\)"),
+        used=value(r"Used RAM:\s*N"),
+        used_pss=value(r"Used RAM:.*?N used pss"),
+        kernel=value(r"Used RAM:.*?N kernel\)"),
+        lost=value(r"Lost RAM:\s*N"),
+        zram_physical=value(r"ZRAM:\s*N physical"),
+        zram_in_swap=value(r"ZRAM:.*?N in swap"),
+        swap_total=value(r"ZRAM:.*?N total swap"),
+    )
+
+
+@dataclass
+class CpuLoad:
+    pid: int
+    name: str
+    total: float
+    user: float | None = None
+    kernel: float | None = None
+
+
+@dataclass
+class CpuWindow:
+    start_ms_ago: int | None
+    end_ms_ago: int | None
+    processes: dict = field(default_factory=dict)  # pid -> CpuLoad
+    total: float | None = None
+
+
+@dataclass
+class CpuInfo:
+    load: tuple | None = None
+    windows: list = field(default_factory=list)
+
+
+def parse_cpuinfo(text):
+    info = CpuInfo()
+    load = re.search(r"^Load:\s*([\d.]+)\s*/\s*([\d.]+)\s*/\s*([\d.]+)", text, re.M)
+    if load:
+        info.load = tuple(float(v) for v in load.groups())
+    window = None
+    for line in text.splitlines():
+        header = re.match(r"CPU usage from (\d+)ms to (\d+)ms (ago|later)", line)
+        if header:
+            sign = 1 if header[3] == "ago" else -1
+            window = CpuWindow(sign * int(header[1]), sign * int(header[2]))
+            info.windows.append(window)
+            continue
+        if window is None:
+            continue
+        total = re.match(r"\s*([\d.]+)% TOTAL:", line)
+        if total:
+            window.total = float(total[1])
+            continue
+        # Per-thread rows are indented further and are ignored.
+        row = re.match(r" {0,2}(?:[+-] ?)?([\d.]+)% (\d+)/(.+?): (.*)", line)
+        if row:
+            pid = int(row[2])
+            window.processes[pid] = CpuLoad(
+                pid, row[3], float(row[1]),
+                _float(_find(r"([\d.]+)% user", row[4])),
+                _float(_find(r"([\d.]+)% kernel", row[4])),
+            )
+    return info
+
+
+BATTERY_STATUS = {1: "Unknown", 2: "Charging", 3: "Discharging", 4: "Not charging", 5: "Full"}
+BATTERY_HEALTH = {1: "Unknown", 2: "Good", 3: "Overheat", 4: "Dead", 5: "Over voltage",
+                  6: "Failure", 7: "Cold"}
+
+
+@dataclass
+class Battery:
+    level: float | None = None
+    temperature_c: float | None = None
+    voltage_mv: int | None = None
+    status: str | None = None
+    health: str | None = None
+    power_sources: list | None = None
+
+
+def parse_battery(text):
+    def value(key):
+        return _find(rf"^\s*{key}:\s*(\S+)\s*$", text)
+
+    level, scale = _int(value("level")), _int(value("scale"))
+    temperature = _int(value("temperature"))
+    powered = {name: _bool(value(f"{name} powered")) for name in ("AC", "USB", "Wireless", "Dock")}
+    known = any(v is not None for v in powered.values())
+    return Battery(
+        level=level * 100 / scale if level is not None and scale else level,
+        temperature_c=temperature / 10 if temperature is not None else None,
+        voltage_mv=_int(value("voltage")),
+        status=BATTERY_STATUS.get(_int(value("status"))),
+        health=BATTERY_HEALTH.get(_int(value("health"))),
+        power_sources=[name for name, on in powered.items() if on] if known else None,
+    )
+
+
+THERMAL_STATUS = ["None", "Light", "Moderate", "Severe", "Critical", "Emergency", "Shutdown"]
+THERMAL_TYPES = {0: "CPU", 1: "GPU", 2: "Battery", 3: "Skin", 4: "USB port",
+                 5: "Power amplifier", 6: "BCL voltage", 7: "BCL current", 8: "BCL percentage",
+                 9: "NPU", 10: "TPU", 11: "Display", 12: "Modem", 13: "SoC", 14: "Wi-Fi",
+                 15: "Camera", 16: "Flashlight", 17: "Speaker", 18: "Ambient", 19: "Pogo"}
+
+
+def thermal_status_name(status):
+    if status is None or not 0 <= status < len(THERMAL_STATUS):
+        return None
+    return THERMAL_STATUS[status]
+
+
+@dataclass
+class Temperature:
+    name: str
+    value_c: float | None
+    type: str | None
+    status: int | None
+
+
+@dataclass
+class Thermal:
+    status: int | None = None
+    temperatures: list = field(default_factory=list)
+    source: str | None = None
+
+
+def parse_thermal(text):
+    thermal = Thermal(status=_int(_find(r"^\s*Thermal Status:\s*(\d+)", text)))
+    sections, current = {}, None
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            current = line.strip()
+            continue
+        item = re.search(r"\bTemperature\{(.*)\}", line)
+        if not item or current is None:
+            continue
+        fields = dict(re.findall(r"(m\w+)=([^,}]*)", item[1]))
+        sections.setdefault(current, []).append(Temperature(
+            name=fields.get("mName", "?"),
+            value_c=_float(fields.get("mValue")),
+            type=THERMAL_TYPES.get(_int(fields.get("mType"))),
+            status=_int(fields.get("mStatus")),
+        ))
+    for header, source in (("Current temperatures from HAL:", "HAL"),
+                           ("Cached temperatures:", "cached")):
+        if sections.get(header):
+            thermal.temperatures, thermal.source = sections[header], source
+            break
+    return thermal
+
+
+# Android 11 and later; earlier releases number these differently.
+PROC_STATES = ["PERSISTENT", "PERSISTENT_UI", "TOP", "BOUND_TOP", "FOREGROUND_SERVICE",
+               "BOUND_FOREGROUND_SERVICE", "IMPORTANT_FOREGROUND", "IMPORTANT_BACKGROUND",
+               "TRANSIENT_BACKGROUND", "BACKUP", "SERVICE", "RECEIVER", "TOP_SLEEPING",
+               "HEAVY_WEIGHT", "HOME", "LAST_ACTIVITY", "CACHED_ACTIVITY",
+               "CACHED_ACTIVITY_CLIENT", "CACHED_RECENT", "CACHED_EMPTY"]
+
+
+def oom_adj_label(adj):
+    if adj is None:
+        return None
+    if adj < 0:
+        return "System / persistent"
+    for floor, label in ((900, "Cached"), (800, "B service"), (700, "Previous app"),
+                         (600, "Home"), (500, "Service"), (400, "Heavy-weight"),
+                         (300, "Backup"), (200, "Perceptible"), (100, "Visible")):
+        if adj >= floor:
+            return label
+    return "Foreground" if adj == 0 else "Recently foreground"
+
+
+@dataclass
+class ProcessState:
+    pid: int
+    name: str
+    oom_adj: int | None = None
+    proc_state: int | None = None
+    cached: bool | None = None
+    empty: bool | None = None
+    foreground_activities: bool | None = None
+    foreground_services: bool | None = None
+    raw: str = ""
+
+
+def parse_activity_processes(text):
+    header = re.compile(r"^\s*\*(?:APP|PERS)\* UID \d+ ProcessRecord\{\S+ (\d+):([^/}]+)/")
+    blocks, current = [], None
+    for line in text.splitlines():
+        match = header.match(line)
+        if match:
+            current = (int(match[1]), match[2], [line])
+            blocks.append(current)
+        elif line.strip() and len(line) - len(line.lstrip()) <= 2:
+            current = None
+        elif current:
+            current[2].append(line)
+
+    states = []
+    for pid, name, lines in blocks:
+        raw = "\n".join(lines)
+        adj = _find(r"^\s*oom(?: adj)?:.*\bset=(-?\d+)", raw)
+        services = _find(r"\b(?:mHasForegroundServices|foregroundServices|hasForegroundServices)"
+                         r"=(true|false)", raw)
+        states.append(ProcessState(
+            pid, name,
+            oom_adj=_int(adj),
+            proc_state=_int(_find(r"\bcurProcState=(\d+)", raw)),
+            cached=_bool(_find(r"\bcached=(true|false)", raw)),
+            empty=_bool(_find(r"\bempty=(true|false)", raw)),
+            foreground_activities=_bool(_find(r"\bforegroundActivities=(true|false)", raw)),
+            foreground_services=_bool(services),
+            raw=raw,
+        ))
+    return states
+
+
+@dataclass
+class Service:
+    component: str
+    process: str | None = None
+    pid: int | None = None
+    foreground: bool | None = None
+    started: bool | None = None
+    raw: str = ""
+
+
+def parse_activity_services(text):
+    header = re.compile(r"^\s*\* ServiceRecord\{\S+(?: u-?\d+)? ([^\s}]+)[^}]*\}", re.M)
+    matches = list(header.finditer(text))
+    services = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        raw = text[match.start():end].rstrip()
+        app = re.search(r"^\s*app=ProcessRecord\{\S+ (\d+):([^/}]+)/", raw, re.M)
+        services.append(Service(
+            component=match[1],
+            process=_find(r"^\s*processName=(\S+)", raw) or (app[2] if app else None),
+            pid=int(app[1]) if app else None,
+            foreground=_bool(_find(r"\bisForeground=(true|false)", raw)),
+            started=_bool(_find(r"\b(?:startRequested|started)=(true|false)", raw)),
+            raw=raw,
+        ))
+    return services

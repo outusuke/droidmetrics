@@ -1,0 +1,75 @@
+from pathlib import Path
+
+from droidmetrics import adb as adb_module
+from droidmetrics.adb import Adb, AdbError, AdbNotFound, Target, collect
+from droidmetrics.parsers import DeviceInfo, parse_ps
+
+SAMPLES = Path(__file__).parent / "samples"
+PS = "20193 88752 dev.hacore.android:ha\n20100 50000 dev.hacore.android\n"
+
+
+class FakeAdb(Adb):
+    def __init__(self, state="device", fail=()):
+        super().__init__("adb")
+        self.state, self.fail, self.commands = state, fail, []
+
+    def run(self, *args, timeout=20):
+        if args[0] == "devices":
+            return f"List of devices attached\nSER {self.state}\n"
+        command = args[-1]
+        self.commands.append(command)
+        if any(word in command for word in self.fail):
+            raise AdbError("boom")
+        if command.startswith("ps"):
+            return PS
+        if command.startswith("dumpsys meminfo"):
+            return (SAMPLES / "meminfo_ha.txt").read_text()
+        return ""
+
+
+def test_package_target_scopes_every_dumpsys():
+    adb = FakeAdb()
+    snapshot = collect(adb, None, Target("dev.hacore.android", whole_package=True), {"state"})
+    assert [p.pid for p in snapshot.selected] == [20193, 20100]
+    assert "dumpsys meminfo 20193" in adb.commands
+    assert "dumpsys activity processes dev.hacore.android" in adb.commands
+    assert "dumpsys activity services dev.hacore.android" in adb.commands
+    assert "dumpsys meminfo" not in adb.commands
+
+
+def test_one_failure_does_not_stop_the_rest():
+    adb = FakeAdb(fail=("cpuinfo",))
+    snapshot = collect(adb, "SER", Target("dev.hacore.android:ha"), {"battery"})
+    assert snapshot.memory
+    assert snapshot.battery is not None
+    assert snapshot.errors == ["cpuinfo: boom"]
+
+
+def test_unauthorized_device_runs_no_shell_commands():
+    adb = FakeAdb(state="unauthorized")
+    snapshot = collect(adb, None, None, {"battery"})
+    assert snapshot.devices == [DeviceInfo("SER", "unauthorized")]
+    assert adb.commands == []
+
+
+def test_missing_adb(monkeypatch):
+    monkeypatch.setattr(adb_module, "find_adb", lambda: None)
+    assert collect(Adb(), None, None, set()).adb_missing
+    try:
+        Adb().devices()
+    except AdbNotFound:
+        pass
+    else:
+        raise AssertionError("expected AdbNotFound")
+
+
+def test_restarted_process_is_found_by_name():
+    processes = parse_ps(PS.replace("20193", "31000"))
+    [found] = Target("dev.hacore.android:ha", pid=20193).matches(processes)
+    assert found.pid == 31000
+
+
+def test_shell_arguments_are_quoted():
+    adb = FakeAdb()
+    adb.shell("SER", "dumpsys", "activity", "services", "a.b; reboot")
+    assert adb.commands == ["dumpsys activity services 'a.b; reboot'"]

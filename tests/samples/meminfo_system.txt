@@ -1,0 +1,12 @@
+Total RSS by process:
+    412,344K: system (pid 1650)
+
+Total PSS by process:
+    320,230K: dev.hacore.android:ha (pid 20193)
+
+Total RAM: 7,812,340K (status normal)
+ Free RAM: 3,100,500K (  900,200K cached pss + 1,900,100K cached kernel +   300,200K free)
+ Used RAM: 4,200,000K (3,400,000K used pss +   800,000K kernel)
+ Lost RAM:  -12,340K
+     ZRAM:   600,000K physical used for 2,100,000K in swap (4,194,300K total swap)
+   Tuning: 256 (large 512), oom   322,560K, restore limit   107,520K
