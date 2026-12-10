@@ -16,6 +16,7 @@ except (ValueError, ImportError):
 
 from . import parsers  # noqa: E402
 from .adb import Adb, collect, list_entries  # noqa: E402
+from .ticks import time_ticks  # noqa: E402
 
 MISSING = "—"
 BLUE, ORANGE = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0)
@@ -240,8 +241,20 @@ class Graph(Gtk.Box):
             return
         first, last = self.samples[0][0], self.samples[-1][0]
         span = last - first or 1
-        cr.move_to(left, height - 4)
-        cr.show_text(f"{span:,.0f} s ago")
+        offset = time.localtime().tm_gmtoff
+        for seconds, text in time_ticks(first, last, right - left,
+                                        time.time() - time.monotonic(), offset):
+            x = left + (right - left) * seconds / span
+            cr.set_source_rgba(color.red, color.green, color.blue, 0.15)
+            cr.move_to(x, upper)
+            cr.line_to(x, lower)
+            cr.stroke()
+            width_of_text = cr.text_extents(text).width
+            if x + width_of_text / 2 < right - 30:
+                cr.set_source_rgba(color.red, color.green, color.blue, 0.7)
+                cr.move_to(x - width_of_text / 2, height - 4)
+                cr.show_text(text)
+        cr.set_source_rgba(color.red, color.green, color.blue, 0.7)
         cr.move_to(right - 24, height - 4)
         cr.show_text("now")
         for index, (_name, rgb) in enumerate(self.series, start=1):
