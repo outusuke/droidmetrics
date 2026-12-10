@@ -62,7 +62,7 @@ def test_procstats_is_scoped_to_one_package():
     adb = FakeAdb()
     stats = adb.procstats("SER", "dev.hacore.android", 6)
     assert adb.commands == ["dumpsys procstats --hours 6 dev.hacore.android"]
-    assert [s.name for s in stats][0] == "dev.hacore.android:ha"
+    assert stats[0].name == "app.morphe.android.apps.youtube.music"
 
 
 def test_procstats_is_not_part_of_a_refresh():

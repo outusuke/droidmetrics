@@ -55,8 +55,8 @@ Enable Developer options, then either:
 | PSS total | `dumpsys meminfo` | Yes (SwapPss) | Proportional |
 
 - Android Settings counts swapped memory and generally shows an average over time, so compare it
-  with PSS total. It will not match exactly, and vendors differ. The "Average over" table on the
-  Memory page uses Android's own averages from `procstats`, which are closer to Settings.
+  with PSS total. It will not match exactly, and vendors differ. The history graph can overlay
+  Android's own averages from `procstats` (pick "Average over"), which are closer to Settings.
 - The App Summary **System** row is PSS total minus private memory. It therefore contains SwapPss:
   in a dump with 320,230 kB PSS and 277,225 kB SwapPss, System is 277,942 kB, almost all of it the
   app's own swapped memory.
@@ -94,10 +94,10 @@ app, also at most every 30 seconds.
 `tests/test_parsers.py` covers the parsers and `tests/test_adb.py` the command scoping and error
 handling. Neither needs GTK or a phone.
 
-`meminfo_ha.txt` is a real (trimmed) dump. **The other files in `tests/samples/` are hand-written
-from the formats in Android's source, not captured from a device.** To check against your phone,
-replace them with real output and run the tests again (the assertions on specific values will need
-updating):
+`meminfo_ha.txt` and `procstats.txt` are real (trimmed) dumps. **The other files in
+`tests/samples/` are hand-written from the formats in Android's source, not captured from a
+device.** To check against your phone, replace them with real output and run the tests again (the
+assertions on specific values will need updating):
 
     adb shell dumpsys meminfo > tests/samples/meminfo_system.txt
     adb shell dumpsys cpuinfo > tests/samples/cpuinfo.txt
@@ -106,6 +106,7 @@ updating):
     adb shell dumpsys activity processes dev.hacore.android > tests/samples/activity_processes.txt
     adb shell dumpsys activity services dev.hacore.android > tests/samples/activity_services.txt
     adb shell dumpsys activity exit-info dev.hacore.android > tests/samples/exit_info.txt
-    adb shell dumpsys procstats --hours 6 dev.hacore.android > tests/samples/procstats.txt
+    adb shell dumpsys procstats --hours 12 dev.hacore.android \
+        | grep -E 'AGGREGATED|^ *\* |TOTAL:' > tests/samples/procstats.txt
 
 Real dumps contain package names and other device details, so review them before sharing.

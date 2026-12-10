@@ -538,19 +538,22 @@ def _procstats_sizes(text):
 
 
 def parse_procstats(text):
-    header = re.compile(r"^\s*\* (\S+) / \S+ / v\d+:\s*$")
+    # Process lines appear twice: under their package as "* Prc name", and in the final summary.
+    header = re.compile(r"^\s*\* (?:Prc )?(\S+) / (\S+) / (v\d+):\s*$")
     total = re.compile(r"^\s*TOTAL:\s*([\d.]+)%\s*\((.*?)\s+over\s+(\d+)\)")
-    stats, current = [], None
+    stats, seen, pending = [], set(), None
     for line in text.splitlines():
+        if not line.strip():
+            continue
         match = header.match(line)
         if match:
-            current = ProcStat(match[1])
-            stats.append(current)
+            pending = match.groups()
             continue
         match = total.match(line)
-        if match and current and current.samples is None:
+        if match and pending and pending not in seen:
+            seen.add(pending)
             groups = match[2].split("/") + [""] * 3
-            current.running = _float(match[1])
-            current.pss, current.uss, current.rss = (_procstats_sizes(g) for g in groups[:3])
-            current.samples = int(match[3])
-    return [s for s in stats if s.samples is not None]
+            pss, uss, rss = (_procstats_sizes(g) for g in groups[:3])
+            stats.append(ProcStat(pending[0], _float(match[1]), pss, uss, rss, int(match[3])))
+        pending = None
+    return stats

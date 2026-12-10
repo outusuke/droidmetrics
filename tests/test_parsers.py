@@ -134,19 +134,25 @@ def test_exit_info():
     assert (other.process, other.subreason, other.description) == (None, "TOO_MANY_CACHED", None)
 
 
-def test_procstats():
-    ha, main, sync = p.parse_procstats(sample("procstats.txt"))
-    assert (ha.name, ha.running, ha.samples) == ("dev.hacore.android:ha", 100, 36)
-    assert ha.pss == (215040, 256000, 317440)
-    assert ha.rss == (92160, 97280, 112640)
-    assert (main.running, main.pss, main.rss) == (
-        42, (12288,) * 3, (30720,) * 3)
-    assert (sync.running, sync.pss, sync.uss) == (3.5, (512, 1536, 2048), (400, 1024, 1536))
+def test_procstats_lists_each_process_once():
+    app, webview = p.parse_procstats(sample("procstats.txt"))
+    assert (app.name, app.running, app.samples) == (
+        "app.morphe.android.apps.youtube.music", 23, 75)
+    assert app.pss == (286720, 340992, 438272)
+    assert app.uss == (39936, 171008, 340992)
+    assert app.rss == (114688, 257024, 429056)
+    assert webview.name.startswith("com.google.android.webview:js_sandboxed_process0:")
+    assert (webview.pss, webview.uss) == ((22528, 25600, 32768), (296, 1638, 8090))
 
 
-def test_procstats_without_rss_and_without_data():
-    [stat] = p.parse_procstats("  * a.b / u0a1 / v1:\n  TOTAL: 50% (1MB-2MB-3MB/1MB-1MB-2MB over 4)\n")
-    assert stat.rss is None and stat.pss[1] == 2048
+def test_procstats_ignores_packages_without_a_total():
+    names = [s.name for s in p.parse_procstats(sample("procstats.txt"))]
+    assert "app.revanced.android.gms" not in names
+
+
+def test_procstats_single_values_and_missing_rss():
+    [stat] = p.parse_procstats("  * a.b / u0a1 / v1:\n  TOTAL: 50% (12MB/9MB over 4)\n")
+    assert (stat.pss, stat.uss, stat.rss) == ((12288,) * 3, (9216,) * 3, None)
     assert p.parse_procstats("") == []
     assert p.parse_procstats("  * a.b / u0a1 / v1:\n") == []
 

@@ -1,9 +1,27 @@
-AGGREGATED OVER LAST 6 HOURS:
-  * dev.hacore.android:ha / u0a345 / v1234:
-           TOTAL: 100% (210MB-250MB-310MB/150MB-190MB-240MB/90MB-95MB-110MB over 36)
-          Persistent: 100% (210MB-250MB-310MB/150MB-190MB-240MB/90MB-95MB-110MB over 36)
-  * dev.hacore.android / u0a345 / v1234:
-           TOTAL: 42% (12MB/9MB/30MB over 5)
-    Imp Fg: 42% (12MB/9MB/30MB over 5)
-  * dev.hacore.android:sync / u0a345 / v1234:
-           TOTAL: 3.5% (512KB-1.5MB-2MB/400KB-1MB-1.5MB/1MB-3MB-4MB over 2)
+AGGREGATED OVER LAST 12 HOURS:
+  * com.mgoogle.android.gms / u0a342 / v220220001:
+      * Asc com.google.android.gms.cast.media.CastMediaRouteProviderService:
+  * com.google.android.providers.media.module / u0a278 / v37:
+      * Asc com.android.providers.media.MediaProvider:
+  * com.android.providers.settings / 1000 / v33:
+      * Asc com.android.providers.settings.SettingsProvider:
+  * app.revanced.android.gms / u0a664 / v240913006:
+      * Asc org.microg.gms.phenotype.PhenotypeService:
+      * Asc org.microg.gms.DummyService:
+  * app.morphe.android.apps.youtube.music / u0a707 / v93053240:
+      * Prc app.morphe.android.apps.youtube.music / u0a707 / v93053240:
+             TOTAL: 23% (280MB-333MB-428MB/39MB-167MB-333MB/112MB-251MB-419MB over 75)
+      * Svc com.google.android.libraries.youtube.player.background.service.BackgroundPlayerService:
+      * Svc androidx.work.impl.background.systemjob.SystemJobService:
+      * Asc androidx.work.impl.background.systemjob.SystemJobService:
+  * app.morphe.android.apps.youtube.music / u0a707 / v812709203:
+      * Prc com.google.android.webview:js_sandboxed_process0:org.chromium.android_webview.js_sandbox.service.JsSandboxService0 / u0a707 / v812709203:
+             TOTAL: 23% (22MB-25MB-32MB/296KB-1.6MB-7.9MB/42MB-44MB-52MB over 24)
+      * Asc org.chromium.android_webview.js_sandbox.service.JsSandboxService0:
+  * u0a707 (34 entries):
+                       TOTAL: +1h43m33s551ms
+  * com.google.android.webview:js_sandboxed_process0:org.chromium.android_webview.js_sandbox.service.JsSandboxService0 / u0a707 / v812709203:
+         TOTAL: 23% (22MB-25MB-32MB/296KB-1.6MB-7.9MB/42MB-44MB-52MB over 24)
+  * app.morphe.android.apps.youtube.music / u0a707 / v93053240:
+         TOTAL: 23% (280MB-333MB-428MB/39MB-167MB-333MB/112MB-251MB-419MB over 75)
+      TOTAL: +6h37m32s208ms
