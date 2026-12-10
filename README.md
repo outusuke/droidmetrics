@@ -55,7 +55,8 @@ Enable Developer options, then either:
 | PSS total | `dumpsys meminfo` | Yes (SwapPss) | Proportional |
 
 - Android Settings counts swapped memory and generally shows an average over time, so compare it
-  with PSS total. It will not match exactly, and vendors differ.
+  with PSS total. It will not match exactly, and vendors differ. The "Average over" table on the
+  Memory page uses Android's own averages from `procstats`, which are closer to Settings.
 - The App Summary **System** row is PSS total minus private memory. It therefore contains SwapPss:
   in a dump with 320,230 kB PSS and 277,225 kB SwapPss, System is 277,942 kB, almost all of it the
   app's own swapped memory.
@@ -82,8 +83,9 @@ Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected proce
 `dumpsys thermalservice`, only while open.
 
 The Device page also needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
-It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats and
-procstats are never called.
+It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats is
+never called. `dumpsys procstats --hours N <package>` runs only while the Memory page shows an
+app, also at most every 30 seconds.
 
 ## Tests
 
@@ -104,5 +106,6 @@ updating):
     adb shell dumpsys activity processes dev.hacore.android > tests/samples/activity_processes.txt
     adb shell dumpsys activity services dev.hacore.android > tests/samples/activity_services.txt
     adb shell dumpsys activity exit-info dev.hacore.android > tests/samples/exit_info.txt
+    adb shell dumpsys procstats --hours 6 dev.hacore.android > tests/samples/procstats.txt
 
 Real dumps contain package names and other device details, so review them before sharing.

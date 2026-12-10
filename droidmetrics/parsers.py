@@ -512,3 +512,45 @@ def parse_exit_info(text):
             description=description if description not in (None, "", "null") else None,
         ))
     return exits
+
+
+_SIZE = re.compile(r"(\d+(?:\.\d+)?)(KB|MB|GB|B)")
+# procstats prints binary units.
+_SIZE_KB = {"B": 1 / 1024, "KB": 1, "MB": 1024, "GB": 1024 * 1024}
+
+
+@dataclass
+class ProcStat:
+    name: str
+    running: float | None = None
+    pss: tuple | None = None  # (min, average, max) in kB
+    uss: tuple | None = None
+    rss: tuple | None = None
+    samples: int | None = None
+
+
+def _procstats_sizes(text):
+    values = [round(float(number) * _SIZE_KB[unit]) for number, unit in _SIZE.findall(text)]
+    if len(values) == 3:
+        return tuple(values)
+    # Android prints one value when minimum, average and maximum are equal.
+    return (values[0],) * 3 if len(values) == 1 else None
+
+
+def parse_procstats(text):
+    header = re.compile(r"^\s*\* (\S+) / \S+ / v\d+:\s*$")
+    total = re.compile(r"^\s*TOTAL:\s*([\d.]+)%\s*\((.*?)\s+over\s+(\d+)\)")
+    stats, current = [], None
+    for line in text.splitlines():
+        match = header.match(line)
+        if match:
+            current = ProcStat(match[1])
+            stats.append(current)
+            continue
+        match = total.match(line)
+        if match and current and current.samples is None:
+            groups = match[2].split("/") + [""] * 3
+            current.running = _float(match[1])
+            current.pss, current.uss, current.rss = (_procstats_sizes(g) for g in groups[:3])
+            current.samples = int(match[3])
+    return [s for s in stats if s.samples is not None]

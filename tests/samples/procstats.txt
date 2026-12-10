@@ -1,0 +1,9 @@
+AGGREGATED OVER LAST 6 HOURS:
+  * dev.hacore.android:ha / u0a345 / v1234:
+           TOTAL: 100% (210MB-250MB-310MB/150MB-190MB-240MB/90MB-95MB-110MB over 36)
+          Persistent: 100% (210MB-250MB-310MB/150MB-190MB-240MB/90MB-95MB-110MB over 36)
+  * dev.hacore.android / u0a345 / v1234:
+           TOTAL: 42% (12MB/9MB/30MB over 5)
+    Imp Fg: 42% (12MB/9MB/30MB over 5)
+  * dev.hacore.android:sync / u0a345 / v1234:
+           TOTAL: 3.5% (512KB-1.5MB-2MB/400KB-1MB-1.5MB/1MB-3MB-4MB over 2)

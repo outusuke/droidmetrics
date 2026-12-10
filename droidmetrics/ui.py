@@ -21,6 +21,7 @@ MISSING = "—"
 BLUE, ORANGE = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0)
 SYSTEM_MIN_SECONDS = 30
 HISTORY_LENGTH = 600
+AVERAGE_HOURS = (3, 6, 12, 24)
 
 DEVICE_HELP = {
     "unauthorized": ("Device is unauthorized",
@@ -247,6 +248,8 @@ class Window(Gtk.ApplicationWindow):
         self.report = ""
         self.generation = 0
         self.system_fetched = 0
+        self.average_fetched = 0
+        self.average_busy = False
         self.timer = None
         self.latest = None
 
@@ -372,6 +375,17 @@ class Window(Gtk.ApplicationWindow):
         self.history_box.append(self.memory_graph)
         box.append(self.history_box)
 
+        picker = Gtk.Box(spacing=8)
+        picker.append(label("Average over", css="heading"))
+        self.average_hours = Gtk.DropDown.new_from_strings([f"{h} hours" for h in AVERAGE_HOURS])
+        self.average_hours.connect("notify::selected", self.on_average_hours)
+        picker.append(self.average_hours)
+        self.average_content = vbox()
+        self.average_box = vbox()
+        self.average_box.append(picker)
+        self.average_box.append(self.average_content)
+        box.append(self.average_box)
+
         self.breakdown = Gtk.Expander(label="Breakdown (private dirty, App Summary)")
         box.append(self.breakdown)
         why = Gtk.Expander(label="Why do the tools disagree?")
@@ -453,8 +467,9 @@ class Window(Gtk.ApplicationWindow):
     def on_row_activated(self, _list, row):
         self.target = row.entry.target
         self.generation += 1
-        for box in (self.memory_box, self.state_box, self.cpu_box):
+        for box in (self.memory_box, self.state_box, self.cpu_box, self.average_content):
             clear(box)
+        self.average_fetched = 0
         self.memory_box.append(label("Reading…"))
         self.heading.set_label(self.target.name if row.entry.is_app else row.entry.title)
         if self.pages.get_visible_child_name() == "device":
@@ -468,7 +483,7 @@ class Window(Gtk.ApplicationWindow):
         self.memory_box.append(label("Click an app in the list to see its memory.",
                                      css="title-4"))
         self.heading.set_label("No app selected")
-        for widget in (self.copy_button, self.history_box, self.breakdown):
+        for widget in (self.copy_button, self.history_box, self.average_box, self.breakdown):
             widget.set_visible(False)
 
     def on_device_selected(self, dropdown, _param):
@@ -485,7 +500,7 @@ class Window(Gtk.ApplicationWindow):
         self.generation += 1
         self.target = self.latest = None
         self.history.clear()
-        self.system_fetched = 0
+        self.system_fetched = self.average_fetched = 0
         self.reset_views()
         self.group_rank.clear()
         self.graph_names.splice(0, self.graph_names.get_n_items(), [])
@@ -580,6 +595,7 @@ class Window(Gtk.ApplicationWindow):
         self.record_history(snapshot)
         self.update_memory(snapshot)
         self.update_cpu(snapshot)
+        self.refresh_averages()
         # Only redraw a page whose data this refresh actually asked for.
         page = self.pages.get_visible_child_name()
         if page == "state" and page in wants:
@@ -686,6 +702,61 @@ class Window(Gtk.ApplicationWindow):
         self.memory_box.append(table(build(SUMMARY_ROWS), header))
         self.breakdown.set_child(table(build(BREAKDOWN_ROWS), header))
         self.report = "\n".join(report) + "\n"
+
+    def selected_package(self):
+        if not self.latest:
+            return None
+        return next((p.package for p in self.latest.selected if p.package), None)
+
+    def on_average_hours(self, *_):
+        self.average_fetched = 0
+        self.refresh_averages()
+
+    def refresh_averages(self):
+        package = self.selected_package()
+        self.average_box.set_visible(package is not None)
+        if (package is None or self.pages.get_visible_child_name() != "memory"
+                or self.average_busy
+                or time.monotonic() - self.average_fetched < SYSTEM_MIN_SECONDS):
+            return
+        self.average_busy = True
+        generation, serial = self.generation, self.serial
+        hours = AVERAGE_HOURS[self.average_hours.get_selected()]
+        if not self.average_content.get_first_child():
+            self.average_content.append(label("Reading…"))
+
+        def done(stats, error):
+            self.average_busy = False
+            if generation != self.generation:
+                return
+            self.average_fetched = time.monotonic()
+            clear(self.average_content)
+            if error:
+                self.average_content.append(label(str(error), wrap=True))
+            else:
+                self.show_averages(package, stats, hours)
+
+        self.run_async(lambda: self.adb.procstats(serial, package, hours), done)
+
+    def show_averages(self, package, stats, hours):
+        mine = [s for s in stats if s.name == package or s.name.startswith(f"{package}:")]
+        if not mine:
+            self.average_content.append(label("Android has no statistics for this app yet."))
+            return
+
+        def span(values):
+            return MISSING if values is None else (
+                f"{short_size(values[0])} – {short_size(values[2])}")
+
+        rows = [[s.name, size_cell(s.pss and s.pss[1]), span(s.pss),
+                 size_cell(s.rss and s.rss[1]),
+                 MISSING if s.running is None else f"{s.running:g}%"] for s in mine]
+        self.average_content.append(label(
+            f"Averaged by Android over the last {hours} hours, read at "
+            f"{time.strftime('%H:%M:%S')}. Running is the share of that time the process existed.",
+            css="dim-label", wrap=True))
+        self.average_content.append(table(
+            rows, ["Process", "Average PSS", "PSS range", "Average RSS", "Running"]))
 
     def update_cpu(self, snapshot):
         clear(self.cpu_box)

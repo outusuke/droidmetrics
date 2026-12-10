@@ -25,6 +25,8 @@ class FakeAdb(Adb):
             return PS
         if command.startswith("getprop"):
             return self.sdk
+        if "procstats" in command:
+            return (SAMPLES / "procstats.txt").read_text()
         if "exit-info" in command:
             return (SAMPLES / "exit_info.txt").read_text()
         if command.startswith("dumpsys meminfo"):
@@ -54,6 +56,19 @@ def test_exit_info_is_skipped_before_android_11():
     snapshot = collect(adb, None, Target("dev.hacore.android", whole_package=True), {"state"})
     assert snapshot.exits is None
     assert not any("exit-info" in c for c in adb.commands)
+
+
+def test_procstats_is_scoped_to_one_package():
+    adb = FakeAdb()
+    stats = adb.procstats("SER", "dev.hacore.android", 6)
+    assert adb.commands == ["dumpsys procstats --hours 6 dev.hacore.android"]
+    assert [s.name for s in stats][0] == "dev.hacore.android:ha"
+
+
+def test_procstats_is_not_part_of_a_refresh():
+    adb = FakeAdb()
+    collect(adb, None, Target("dev.hacore.android", whole_package=True), {"memory", "state"})
+    assert not any("procstats" in c for c in adb.commands)
 
 
 def test_one_failure_does_not_stop_the_rest():
