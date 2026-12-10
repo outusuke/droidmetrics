@@ -69,7 +69,7 @@ class Adb:
         return parsers.parse_devices(self.run("devices", "-l", timeout=10))
 
     def processes(self, serial):
-        return parsers.parse_ps(self.shell(serial, "ps", "-A", "-o", "PID,RSS,ARGS"))
+        return parsers.parse_ps(self.shell(serial, "ps", "-A", "-o", parsers.PS_COLUMNS))
 
     def sdk_version(self, serial):
         text = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
@@ -133,6 +133,70 @@ class Target:
 
 
 @dataclass
+class Entry:
+    key: str
+    target: Target
+    title: str
+    detail: str
+    rss: int
+    is_app: bool
+    group: str
+    group_name: str
+    group_rss: int
+    child: bool
+    search_text: str
+    pids: tuple
+
+    def matches(self, query):
+        if query.isdigit():
+            return int(query) in self.pids
+        return query in self.search_text
+
+
+def _native_title(process):
+    arguments = process.cmdline.split()[1:]
+    if process.name.startswith(("python", "node", "java", "sh", "bash", "perl")):
+        script = next((a for a in arguments if not a.startswith("-")), None)
+        if script:
+            return f"{process.name} {script.rsplit('/', 1)[-1]}"
+    return process.name
+
+
+def list_entries(processes):
+    """One row per app or native process; apps with several processes also get child rows."""
+    groups = {}
+    for process in processes:
+        groups.setdefault(process.package or f"pid {process.pid}", []).append(process)
+    entries = []
+    for group, members in groups.items():
+        first = members[0]
+        package = first.package
+        name = package or _native_title(first)
+        total = sum(p.rss for p in members)
+        text = " ".join([name, *(p.cmdline for p in members)]).lower()
+        pids = tuple(p.pid for p in members)
+        shared = (package is not None, group, name, total)
+
+        def entry(key, target, title, detail, rss, child):
+            return Entry(key, target, title, detail, rss, *shared, child, text, pids)
+
+        if not package:
+            target = Target(first.name, pid=first.pid, cmdline=first.cmdline)
+            entries.append(entry(group, target, name, f"pid {first.pid}", total, False))
+            continue
+        detail = f"{len(members)} processes" if len(members) > 1 else f"pid {first.pid}"
+        entries.append(entry(group, Target(package, whole_package=True), name, detail,
+                             total, False))
+        if len(members) > 1:
+            for process in members:
+                suffix = process.name[len(package):] or "main process"
+                target = Target(process.name, pid=process.pid, cmdline=process.cmdline)
+                entries.append(entry(f"pid {process.pid}", target, suffix,
+                                     f"pid {process.pid}", process.rss, True))
+    return entries
+
+
+@dataclass
 class Snapshot:
     devices: list = field(default_factory=list)
     serial: str | None = None
@@ -158,7 +222,7 @@ def choose_serial(devices, preferred):
 
 
 def collect(adb, serial, target, wants):
-    """Gathers one refresh. A failing section is recorded and the others still run."""
+    """A failing section is recorded and the others still run."""
     snapshot = Snapshot()
 
     def attempt(label, function, *args):
@@ -185,9 +249,8 @@ def collect(adb, serial, target, wants):
                     snapshot.memory[process.pid] = memory
         if "cpu" in wants or snapshot.selected:
             snapshot.cpu = attempt("cpuinfo", adb.cpuinfo, serial)
-        if "battery" in wants:
+        if "device" in wants:
             snapshot.battery = attempt("battery", adb.battery, serial)
-        if "thermal" in wants:
             snapshot.thermal = attempt("thermalservice", adb.thermal, serial)
         if "state" in wants:
             package = next((p.package for p in snapshot.selected if p.package), None)

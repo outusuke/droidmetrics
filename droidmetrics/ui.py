@@ -15,7 +15,7 @@ except (ValueError, ImportError):
     Adw = None
 
 from . import parsers  # noqa: E402
-from .adb import Adb, Target, collect  # noqa: E402
+from .adb import Adb, collect, list_entries  # noqa: E402
 
 MISSING = "—"
 BLUE, ORANGE = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0)
@@ -32,44 +32,46 @@ DEVICE_HELP = {
     "authorizing": ("Waiting for authorization", "Check the phone for a prompt."),
 }
 
-MEMORY_ROWS = [
-    ("Compare these", None, None),
-    ("Resident (RSS)", "In RAM now; shared pages counted in full", lambda m: m.rss_total),
+SUMMARY_ROWS = [
+    ("Resident (RSS)", "In RAM now; shared pages counted in full", lambda m, p: m and m.rss_total),
     ("Swapped (SwapPss)", "Moved to zram/swap; this process's share",
-     lambda m: m.swapped),
+     lambda m, p: m and m.swapped),
     ("Total (RSS + swapped)", "Approximate: shared pages are counted differently",
-     lambda m: m.resident_plus_swapped),
-    ("PSS total (includes SwapPss)", "Shared pages split between users; swap included",
-     lambda m: m.pss_total),
+     lambda m, p: m and m.resident_plus_swapped),
+    ("PSS total (includes SwapPss)", "Compare this with Android Settings",
+     lambda m, p: m and m.pss_total),
     ("PSS without swap", "PSS total − SwapPss",
-     lambda m: None if m.pss_total is None or m.swap_pss is None else m.pss_total - m.swap_pss),
-    ("RSS according to ps", "What `ps` shows; no swap at all", "ps"),
-    ("Details", None, None),
-    ("Private dirty", "In RAM, only this process, modified", lambda m: m.private_dirty),
-    ("App Summary (PSS)", None, None),
-    ("Java heap", None, lambda m: m.java_heap),
-    ("Native heap", None, lambda m: m.native_heap),
-    ("Code", None, lambda m: m.code),
-    ("Stack", None, lambda m: m.stack),
-    ("Graphics", None, lambda m: m.graphics),
-    ("Private Other", None, lambda m: m.private_other),
-    ("System", "PSS total − private memory, so it includes SwapPss", lambda m: m.system),
+     lambda m, p: None if not m or m.pss_total is None or m.swap_pss is None
+     else m.pss_total - m.swap_pss),
+    ("RSS according to ps", "What `ps` shows; no swap at all", lambda m, p: p.rss),
+]
+
+BREAKDOWN_ROWS = [
+    ("Private dirty", "In RAM, only this process, modified", lambda m, p: m and m.private_dirty),
+    ("Java heap", None, lambda m, p: m and m.java_heap),
+    ("Native heap", None, lambda m, p: m and m.native_heap),
+    ("Code", None, lambda m, p: m and m.code),
+    ("Stack", None, lambda m, p: m and m.stack),
+    ("Graphics", None, lambda m, p: m and m.graphics),
+    ("Private Other", None, lambda m, p: m and m.private_other),
+    ("System", "PSS total − private memory, so it includes SwapPss",
+     lambda m, p: m and m.system),
 ]
 
 EXPLANATION = (
-    "Three tools, three answers. <b>ps</b> shows only what is in RAM (RSS). "
+    "<b>ps</b> shows only what is in RAM (RSS). "
     "<b>PSS</b> from dumpsys splits shared pages and includes swapped pages. "
     "<b>Android Settings</b> also counts swapped memory and generally averages PSS over "
     "time, so compare it with PSS total, not with RSS."
 )
 
 
-def size_text(kb):
-    return MISSING if kb is None else f"{kb / 1000:,.1f} MB\n{kb:,} kB"
-
-
 def short_size(kb):
     return MISSING if kb is None else f"{kb / 1000:,.1f} MB"
+
+
+def size_cell(kb):
+    return short_size(kb), None if kb is None else f"{kb:,} kB"
 
 
 def text_or_missing(value, suffix=""):
@@ -109,8 +111,37 @@ def scrolled(child):
     return window
 
 
+class ProcessRow(Gtk.ListBoxRow):
+    def __init__(self, entry):
+        super().__init__()
+        box = Gtk.Box(spacing=8, margin_start=6, margin_end=6, margin_top=3, margin_bottom=3)
+        names = vbox(0)
+        names.set_hexpand(True)
+        self.title = label()
+        self.title.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        self.detail = label(css="dim-label")
+        self.detail.add_css_class("caption")
+        names.append(self.title)
+        names.append(self.detail)
+        self.size = label(css="numeric", xalign=1)
+        box.append(names)
+        box.append(self.size)
+        self.set_child(box)
+        self.update(entry)
+
+    def update(self, entry):
+        self.entry = entry
+        self.title.set_label(entry.title)
+        self.detail.set_label(entry.detail)
+        self.size.set_label(short_size(entry.rss))
+        self.get_child().set_margin_start(24 if entry.child else 6)
+        summed = (" (summed, so shared pages count more than once)"
+                  if "processes" in entry.detail else "")
+        self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\nRSS from ps{summed}")
+
+
 def table(rows, header=None):
-    """rows are lists of str; a one-item row is a section heading."""
+    # A (text, extra) cell is a caption under a row title, or a tooltip on a value.
     grid = Gtk.Grid(column_spacing=24, row_spacing=6)
     all_rows = ([header] if header else []) + rows
     for y, row in enumerate(all_rows):
@@ -122,7 +153,9 @@ def table(rows, header=None):
             if x > 0:
                 widget.set_justify(Gtk.Justification.RIGHT)
                 widget.add_css_class("numeric")
-            if tip:
+            if tip and x > 0:
+                widget.set_tooltip_text(tip)
+            elif tip:
                 box = vbox(0)
                 box.append(widget)
                 hint = label(tip, css="dim-label", wrap=True)
@@ -148,7 +181,7 @@ class Graph(Gtk.Box):
         self.append(self.area)
 
     def set_samples(self, samples):
-        """samples: list of (timestamp, value, ...) with one value per series; None leaves a gap."""
+        # (timestamp, one value per series); None leaves a gap.
         self.samples = samples
         self.area.queue_draw()
 
@@ -206,10 +239,12 @@ class Window(Gtk.ApplicationWindow):
         self.adb = adb
         self.serial = None
         self.devices = []
-        self.targets = {}  # list key -> Target
+        self.rows = {}
+        self.group_rank = {}
         self.target = None
         self.history = {}
         self.busy = self.system_busy = self.again = self.updating = False
+        self.report = ""
         self.generation = 0
         self.system_fetched = 0
         self.timer = None
@@ -224,7 +259,7 @@ class Window(Gtk.ApplicationWindow):
     def build_header(self):
         header = Gtk.HeaderBar()
         self.device_names = Gtk.StringList()
-        self.device_dropdown = Gtk.DropDown(model=self.device_names, tooltip_text="Device")
+        self.device_dropdown = Gtk.DropDown(model=self.device_names)
         self.device_dropdown.connect("notify::selected", self.on_device_selected)
         header.pack_start(self.device_dropdown)
         wireless = Gtk.Button(label="Wireless…")
@@ -263,22 +298,12 @@ class Window(Gtk.ApplicationWindow):
         paned = Gtk.Paned(position=300, shrink_start_child=False, shrink_end_child=False)
         self.root.add_named(paned, "main")
 
-        sidebar = vbox(6, 8)
-        self.search = Gtk.SearchEntry(placeholder_text="Package, name or pid")
-        self.search.connect("search-changed", lambda *_: self.update_process_list())
-        sidebar.append(self.search)
-        self.process_keys = Gtk.StringList()
-        self.selection = Gtk.SingleSelection(model=self.process_keys, autoselect=False,
-                                             can_unselect=True)
-        self.selection.connect("notify::selected-item", self.on_process_selected)
-        factory = Gtk.SignalListItemFactory()
-        factory.connect("setup", lambda _f, item: item.set_child(
-            Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE)))
-        factory.connect("bind", self.bind_process)
-        sidebar.append(scrolled(Gtk.ListView(model=self.selection, factory=factory)))
-        paned.set_start_child(sidebar)
+        paned.set_start_child(self.build_sidebar())
 
         right = vbox(8, 8)
+        self.heading = label(css="title-2", xalign=0.5)
+        self.heading.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        right.append(self.heading)
         self.pages = Gtk.Stack(vexpand=True)
         switcher = Gtk.StackSwitcher(stack=self.pages, halign=Gtk.Align.CENTER)
         right.append(switcher)
@@ -286,17 +311,40 @@ class Window(Gtk.ApplicationWindow):
         paned.set_end_child(right)
 
         self.add_memory_page()
-        self.system_box = self.add_page("system", "System RAM")
         self.add_cpu_page()
-        self.battery_box = self.add_page("battery", "Battery")
-        self.thermal_box = self.add_page("thermal", "Thermal")
         self.state_box = self.add_page("state", "Process state")
+        self.add_device_page()
         self.pages.connect("notify::visible-child-name", lambda *_: self.on_page_changed())
+        self.reset_views()
 
         self.footer = label("", css="dim-label", wrap=True, selectable=True)
         self.footer.set_margin_start(8)
         self.footer.set_margin_bottom(4)
         outer.append(self.footer)
+
+    def build_sidebar(self):
+        sidebar = vbox(6, 8)
+        self.search = Gtk.SearchEntry(placeholder_text="Search all processes or pid")
+        self.search.connect("search-changed", lambda *_: self.process_list.invalidate_filter())
+        sidebar.append(self.search)
+
+        controls = Gtk.Box(spacing=6, homogeneous=True)
+        self.scope = Gtk.DropDown.new_from_strings(["Apps", "All processes"])
+        self.scope.connect("notify::selected", lambda *_: self.process_list.invalidate_filter())
+        self.order = Gtk.DropDown.new_from_strings(["Sort: memory", "Sort: name"])
+        self.order.connect("notify::selected", lambda *_: self.resort())
+        controls.append(self.scope)
+        controls.append(self.order)
+        sidebar.append(controls)
+
+        self.process_list = Gtk.ListBox()
+        self.process_list.add_css_class("navigation-sidebar")
+        self.process_list.set_placeholder(label("No matching process", css="dim-label", xalign=0.5))
+        self.process_list.set_filter_func(self.row_visible)
+        self.process_list.set_sort_func(self.compare_rows)
+        self.process_list.connect("row-activated", self.on_row_activated)
+        sidebar.append(scrolled(self.process_list))
+        return sidebar
 
     def add_page(self, name, title):
         box = vbox(10, 12)
@@ -305,18 +353,30 @@ class Window(Gtk.ApplicationWindow):
 
     def add_memory_page(self):
         box = self.add_page("memory", "Memory")
-        box.append(label(EXPLANATION, markup=True, wrap=True))
         self.memory_box = vbox()
         box.append(self.memory_box)
+
+        self.copy_button = Gtk.Button(label="Copy as text", halign=Gtk.Align.START)
+        self.copy_button.connect("clicked", lambda *_: self.get_clipboard().set(self.report))
+        box.append(self.copy_button)
+
         row = Gtk.Box(spacing=8)
         row.append(label("History for", css="heading"))
         self.graph_names = Gtk.StringList()
         self.graph_dropdown = Gtk.DropDown(model=self.graph_names)
         self.graph_dropdown.connect("notify::selected", lambda *_: self.update_graphs())
         row.append(self.graph_dropdown)
-        box.append(row)
+        self.history_box = vbox()
+        self.history_box.append(row)
         self.memory_graph = Graph([("Resident (RSS)", BLUE), ("Swapped (SwapPss)", ORANGE)], "MB")
-        box.append(self.memory_graph)
+        self.history_box.append(self.memory_graph)
+        box.append(self.history_box)
+
+        self.breakdown = Gtk.Expander(label="Breakdown (private dirty, App Summary)")
+        box.append(self.breakdown)
+        why = Gtk.Expander(label="Why do the tools disagree?")
+        why.set_child(label(EXPLANATION, markup=True, wrap=True))
+        box.append(why)
 
     def add_cpu_page(self):
         box = self.add_page("cpu", "CPU")
@@ -328,66 +388,88 @@ class Window(Gtk.ApplicationWindow):
         self.cpu_graph = Graph([("CPU of the process chosen on the Memory page", BLUE)], "%")
         box.append(self.cpu_graph)
 
-    def bind_process(self, _factory, item):
-        key = item.get_item().get_string()
-        target = self.targets.get(key)
-        if target is None:
-            return
-        text = (f"{target.name}  (all processes)" if target.whole_package
-                else f"{target.name}  ·  {target.pid}")
-        item.get_child().set_label(text)
-        item.get_child().set_tooltip_text(self.tooltips.get(key, text))
+    def add_device_page(self):
+        box = self.add_page("device", "Device")
+        columns = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=3,
+                              column_spacing=32, row_spacing=24)
+        box.append(columns)
+        contents = []
+        for title in ("System RAM", "Battery", "Thermal"):
+            section = vbox()
+            section.set_valign(Gtk.Align.START)
+            section.append(label(title, css="title-3"))
+            content = vbox()
+            section.append(content)
+            columns.append(section)
+            contents.append(content)
+        self.system_box, self.battery_box, self.thermal_box = contents
+
+    def row_visible(self, row):
+        query = self.search.get_text().strip().lower()
+        if query:
+            return row.entry.matches(query)
+        return row.entry.is_app or self.scope.get_selected() == 1
+
+    def compare_rows(self, first, second):
+        def key(row):
+            name, rss = self.group_rank[row.entry.group]
+            leading = (-rss, name) if self.order.get_selected() == 0 else (name,)
+            return (*leading, row.entry.group, row.entry.child, row.entry.title)
+
+        a, b = key(first), key(second)
+        return (a > b) - (a < b)
+
+    def resort(self):
+        for row in self.rows.values():
+            self.group_rank[row.entry.group] = (row.entry.group_name.lower(), row.entry.group_rss)
+        self.process_list.invalidate_sort()
 
     def update_process_list(self):
         snapshot = self.latest
-        processes = (snapshot.processes or []) if snapshot else []
-        query = self.search.get_text().strip().lower()
-        packages = {}
-        for process in processes:
-            if process.package:
-                packages.setdefault(process.package, []).append(process)
-        entries = {}
-        self.tooltips = {}
-        for process in sorted(processes, key=lambda p: (p.package is None, p.name.lower(), p.pid)):
-            if query and query not in process.cmdline.lower() and query != str(process.pid):
-                continue
-            package = process.package
-            if package and len(packages[package]) > 1:
-                entries.setdefault(f"pkg {package}", Target(package, whole_package=True))
-            # A native process's file name alone (python3) says little, so show its command line.
-            key = f"pid {process.pid} {process.name}"
-            entries[key] = Target(process.name, pid=process.pid, cmdline=process.cmdline)
-            self.tooltips[key] = process.cmdline
-        self.targets = entries
-        keys = list(entries)
-        current = [self.process_keys.get_string(i) for i in range(self.process_keys.get_n_items())]
-        if keys != current:
-            self.updating = True
-            self.process_keys.splice(0, len(current), keys)
-            self.selection.set_selected(self.selected_position(keys))
-            self.updating = False
+        entries = list_entries((snapshot.processes or []) if snapshot else [])
+        # Rows are updated in place so scroll position, selection and clicks survive a refresh.
+        for key in self.rows.keys() - {e.key for e in entries}:
+            self.process_list.remove(self.rows.pop(key))
+        for entry in entries:
+            self.group_rank.setdefault(entry.group, (entry.group_name.lower(), entry.group_rss))
+            if entry.key in self.rows:
+                self.rows[entry.key].update(entry)
+            else:
+                self.rows[entry.key] = ProcessRow(entry)
+                self.process_list.append(self.rows[entry.key])
+        self.process_list.invalidate_filter()
+        if self.target and not self.process_list.get_selected_row():
+            for row in self.rows.values():
+                if self.is_target(row.entry.target):
+                    self.process_list.select_row(row)
+                    break
 
-    def selected_position(self, keys):
-        if self.target:
-            for position, key in enumerate(keys):
-                other = self.targets[key]
-                if (other.name, other.whole_package) != (self.target.name,
-                                                         self.target.whole_package):
-                    continue
-                if other.whole_package or other.pid == self.target.pid:
-                    return position
-        return Gtk.INVALID_LIST_POSITION
+    def is_target(self, other):
+        if (other.name, other.whole_package) != (self.target.name, self.target.whole_package):
+            return False
+        return other.whole_package or (other.pid, other.cmdline) == (self.target.pid,
+                                                                     self.target.cmdline)
 
-    def on_process_selected(self, *_):
-        item = self.selection.get_selected_item()
-        if self.updating or item is None:
-            return
-        self.target = self.targets.get(item.get_string())
+    def on_row_activated(self, _list, row):
+        self.target = row.entry.target
         self.generation += 1
         for box in (self.memory_box, self.state_box, self.cpu_box):
             clear(box)
         self.memory_box.append(label("Reading…"))
+        self.heading.set_label(self.target.name if row.entry.is_app else row.entry.title)
+        if self.pages.get_visible_child_name() == "device":
+            self.pages.set_visible_child_name("memory")
         self.refresh()
+
+    def reset_views(self):
+        for box in (self.memory_box, self.system_box, self.cpu_box, self.battery_box,
+                    self.thermal_box, self.state_box):
+            clear(box)
+        self.memory_box.append(label("Click an app in the list to see its memory.",
+                                     css="title-4"))
+        self.heading.set_label("No app selected")
+        for widget in (self.copy_button, self.history_box, self.breakdown):
+            widget.set_visible(False)
 
     def on_device_selected(self, dropdown, _param):
         index = dropdown.get_selected()
@@ -404,21 +486,20 @@ class Window(Gtk.ApplicationWindow):
         self.target = self.latest = None
         self.history.clear()
         self.system_fetched = 0
-        for box in (self.memory_box, self.system_box, self.cpu_box, self.battery_box,
-                    self.thermal_box, self.state_box):
-            clear(box)
+        self.reset_views()
+        self.group_rank.clear()
         self.graph_names.splice(0, self.graph_names.get_n_items(), [])
         self.update_graphs()
         self.update_process_list()
 
     def on_page_changed(self):
-        if self.pages.get_visible_child_name() == "system":
+        if self.pages.get_visible_child_name() == "device":
             self.refresh_system()
-        else:
-            self.refresh()
+        self.refresh()
 
     def on_refresh_now(self, *_):
         self.system_fetched = 0
+        self.resort()
         self.refresh()
 
     def restart_timer(self):
@@ -501,17 +582,18 @@ class Window(Gtk.ApplicationWindow):
         self.update_cpu(snapshot)
         # Only redraw a page whose data this refresh actually asked for.
         page = self.pages.get_visible_child_name()
-        if page == "battery" and page in wants:
-            self.update_battery(snapshot.battery)
-        elif page == "thermal" and page in wants:
-            self.update_thermal(snapshot.thermal)
-        elif page == "state" and page in wants:
+        if page == "state" and page in wants:
             self.update_state(snapshot)
-        elif page == "system":
+        elif page == "device":
+            if page in wants:
+                self.update_battery(snapshot.battery)
+                self.update_thermal(snapshot.thermal)
             self.refresh_system()
 
     def update_devices(self, snapshot):
-        names = [f"{d.model or d.serial}  [{d.serial}] {'' if d.state == 'device' else d.state}"
+        labels = [d.label for d in snapshot.devices]
+        names = [(f"{d.label} {d.serial}" if labels.count(d.label) > 1 else d.label)
+                 + ("" if d.state == "device" else f" · {d.state}")
                  for d in snapshot.devices]
         current = [self.device_names.get_string(i) for i in range(self.device_names.get_n_items())]
         self.updating = True
@@ -521,6 +603,8 @@ class Window(Gtk.ApplicationWindow):
         for index, device in enumerate(snapshot.devices):
             if device.serial == snapshot.serial and self.device_dropdown.get_selected() != index:
                 self.device_dropdown.set_selected(index)
+            if device.serial == snapshot.serial:
+                self.device_dropdown.set_tooltip_text(device.serial)
         self.updating = False
 
     def cpu_percent(self, snapshot, pid):
@@ -577,28 +661,31 @@ class Window(Gtk.ApplicationWindow):
 
     def update_memory(self, snapshot):
         self.update_graphs()
-        clear(self.memory_box)
         if not self.target:
-            self.memory_box.append(label("Choose a process or package on the left."))
             return
-        if not snapshot.selected:
+        clear(self.memory_box)
+        running = bool(snapshot.selected)
+        self.copy_button.set_visible(running)
+        self.breakdown.set_visible(running)
+        self.history_box.set_visible(bool(self.graph_names.get_n_items()))
+        if not running:
             self.memory_box.append(label(f"{self.target.name} is not running."))
             return
         header = ["Process"] + [f"{p.name}\npid {p.pid}" for p in snapshot.selected]
-        rows = []
-        for title, tip, getter in MEMORY_ROWS:
-            if getter is None:
-                rows.append([title])
-                continue
-            row = [(title, tip)]
-            for process in snapshot.selected:
-                memory = snapshot.memory.get(process.pid)
-                if getter == "ps":
-                    row.append(size_text(process.rss))
-                else:
-                    row.append(size_text(getter(memory) if memory else None))
-            rows.append(row)
-        self.memory_box.append(table(rows, header))
+        report = ["\t".join(["kB"] + [f"{p.name} ({p.pid})" for p in snapshot.selected])]
+
+        def build(definitions):
+            rows = []
+            for title, tip, value in definitions:
+                values = [value(snapshot.memory.get(p.pid), p) for p in snapshot.selected]
+                rows.append([(title, tip), *map(size_cell, values)])
+                report.append("\t".join([title] + [MISSING if v is None else str(v)
+                                                    for v in values]))
+            return rows
+
+        self.memory_box.append(table(build(SUMMARY_ROWS), header))
+        self.breakdown.set_child(table(build(BREAKDOWN_ROWS), header))
+        self.report = "\n".join(report) + "\n"
 
     def update_cpu(self, snapshot):
         clear(self.cpu_box)
@@ -652,19 +739,19 @@ class Window(Gtk.ApplicationWindow):
             f"Read at {time.strftime('%H:%M:%S')}. Refreshed at most every "
             f"{SYSTEM_MIN_SECONDS} s because the dump is slow.", css="dim-label", wrap=True))
         entries = [
-            ["Device"],
-            [("Total RAM", None), size_text(s.total)],
+            ["Memory"],
+            [("Total RAM", None), size_cell(s.total)],
             [("Memory pressure status", None), text_or_missing(s.status)],
-            [("Free RAM", "Cached processes + kernel cache + unused"), size_text(s.free)],
-            [("Cached processes (PSS)", None), size_text(s.cached_pss)],
-            [("Cached by kernel", None), size_text(s.cached_kernel)],
-            [("Unused", None), size_text(s.truly_free)],
-            [("Used RAM", None), size_text(s.used)],
-            [("Lost RAM", "Not attributed to anything; may be negative"), size_text(s.lost)],
+            [("Free RAM", "Cached processes + kernel cache + unused"), size_cell(s.free)],
+            [("Cached processes (PSS)", None), size_cell(s.cached_pss)],
+            [("Cached by kernel", None), size_cell(s.cached_kernel)],
+            [("Unused", None), size_cell(s.truly_free)],
+            [("Used RAM", "Includes swapped pages, so it can exceed total RAM"), size_cell(s.used)],
+            [("Lost RAM", "Not attributed to anything; may be negative"), size_cell(s.lost)],
             ["Swap (zram)"],
-            [("RAM used by zram", "Compressed size"), size_text(s.zram_physical)],
-            [("Data held in swap", "Uncompressed size"), size_text(s.zram_in_swap)],
-            [("Swap capacity", None), size_text(s.swap_total)],
+            [("RAM used by zram", "Compressed size"), size_cell(s.zram_physical)],
+            [("Data held in swap", "Uncompressed size"), size_cell(s.zram_in_swap)],
+            [("Swap capacity", None), size_cell(s.swap_total)],
         ]
         self.system_box.append(table(entries))
 
@@ -691,7 +778,7 @@ class Window(Gtk.ApplicationWindow):
             self.thermal_box.append(label("No thermal data."))
             return
         status = parsers.thermal_status_name(thermal.status)
-        self.thermal_box.append(label(f"Thermal throttling status: {text_or_missing(status)}",
+        self.thermal_box.append(label(f"Throttling status: {text_or_missing(status)}",
                                       css="title-3"))
         if not thermal.temperatures:
             self.thermal_box.append(label("This device reports no temperatures."))

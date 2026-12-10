@@ -59,13 +59,17 @@ Enable Developer options, then either:
 - The App Summary **System** row is PSS total minus private memory. It therefore contains SwapPss:
   in a dump with 320,230 kB PSS and 277,225 kB SwapPss, System is 277,942 kB, almost all of it the
   app's own swapped memory.
-- "MB" is Android's kB divided by 1000. The exact kB value is shown under each figure.
+- "MB" is Android's kB divided by 1000. Hover a figure to see the exact kB.
 
-## Processes
+## Using the app
 
-Pick one process, or "(all processes)" for a package with several, such as `app` and `app:ha`.
-Native processes, such as `hass` inside Termux, are listed by executable name (`python3…`); search
-for `hass` to find it, and hover to see the command line. They have no Process state page.
+The list on the left has one row per app, largest first; apps with several processes (such as `app`
+and `app:ha`) also show each one underneath. Click a row to see its Memory, CPU and Process state
+pages. The Device page covers system RAM, battery and thermal.
+
+Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
+all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
+move while you are clicking.
 
 History is kept while the app runs, for processes you have selected, up to 600 samples each. It
 only grows while the process is selected.
@@ -73,10 +77,10 @@ only grows while the process is selected.
 ## What it runs
 
 Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected process, and
-`dumpsys cpuinfo`. The Battery, Thermal and Process state pages add `battery`, `thermalservice`,
-and `activity processes|services <package>` while open.
+`dumpsys cpuinfo`. The Process state page adds `dumpsys activity processes|services <package>`, and
+the Device page adds `dumpsys battery` and `dumpsys thermalservice`, only while open.
 
-The System RAM page needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
+The Device page also needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
 It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats and
 procstats are never called.
 

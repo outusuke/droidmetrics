@@ -36,6 +36,17 @@ class DeviceInfo:
     state: str
     model: str | None = None
 
+    @property
+    def label(self):
+        name = self.model.replace("_", " ") if self.model else self.serial
+        if self.serial.startswith("emulator-"):
+            link = "Emulator"
+        elif ":" in self.serial or "_adb-tls" in self.serial:
+            link = "Wi-Fi"
+        else:
+            link = "USB"
+        return f"{name} ({link})"
+
 
 def parse_devices(text):
     devices = []
@@ -58,26 +69,33 @@ class Process:
     rss: int | None
     name: str
     cmdline: str
+    from_zygote: bool = False
 
     @property
     def package(self):
+        # Android HAL daemons have dotted names too; only apps are forked from a zygote.
         base = self.name.split(":")[0]
-        is_app = "." in base and "/" not in self.cmdline.split()[0] and " " not in self.cmdline
-        return base if is_app else None
+        return base if self.from_zygote and "." in base else None
+
+
+PS_COLUMNS = "PID,PPID,RSS,ARGS"
 
 
 def parse_ps(text):
-    """Parses `ps -A -o PID,RSS,ARGS`; kernel threads are skipped."""
-    processes = []
+    rows = []
     for line in text.splitlines():
-        match = re.match(r"\s*(\d+)\s+(\d+)\s+(\S.*?)\s*$", line)
-        if not match:
-            continue
-        pid, rss, cmdline = int(match[1]), int(match[2]), match[3]
-        if rss == 0 or cmdline.startswith("["):
+        match = re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$", line)
+        if match:
+            rows.append((int(match[1]), int(match[2]), int(match[3]), match[4]))
+    zygotes = {pid for pid, _, _, cmdline in rows
+               if re.match(r"\S*(zygote(64)?|usap(32|64))$", cmdline.split()[0])}
+    processes = []
+    for pid, parent, rss, cmdline in rows:
+        # Kernel threads, and our own ps, which would otherwise be a "new" process every refresh.
+        if rss == 0 or cmdline.startswith("[") or cmdline.endswith(PS_COLUMNS):
             continue
         name = cmdline.split()[0].rsplit("/", 1)[-1]
-        processes.append(Process(pid, rss, name, cmdline))
+        processes.append(Process(pid, rss, name, cmdline, parent in zygotes))
     return processes
 
 
@@ -166,7 +184,6 @@ def _parse_meminfo_block(block, memory):
 
 
 def parse_meminfo(text):
-    """Returns one ProcessMemory per process in `dumpsys meminfo <pid|package>` output."""
     headers = list(re.finditer(r"\*\* MEMINFO in pid (\d+) \[(.*?)\] \*\*", text))
     if not headers:
         # Native processes are dumped without the "** MEMINFO" banner.

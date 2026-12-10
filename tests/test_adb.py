@@ -1,11 +1,12 @@
 from pathlib import Path
 
 from droidmetrics import adb as adb_module
-from droidmetrics.adb import Adb, AdbError, AdbNotFound, Target, collect
+from droidmetrics.adb import Adb, AdbError, AdbNotFound, Target, collect, list_entries
 from droidmetrics.parsers import DeviceInfo, parse_ps
 
 SAMPLES = Path(__file__).parent / "samples"
-PS = "20193 88752 dev.hacore.android:ha\n20100 50000 dev.hacore.android\n"
+PS = ("700 1 90000 zygote64\n20193 700 88752 dev.hacore.android:ha\n"
+      "20100 700 50000 dev.hacore.android\n")
 
 
 class FakeAdb(Adb):
@@ -39,7 +40,7 @@ def test_package_target_scopes_every_dumpsys():
 
 def test_one_failure_does_not_stop_the_rest():
     adb = FakeAdb(fail=("cpuinfo",))
-    snapshot = collect(adb, "SER", Target("dev.hacore.android:ha"), {"battery"})
+    snapshot = collect(adb, "SER", Target("dev.hacore.android:ha"), {"device"})
     assert snapshot.memory
     assert snapshot.battery is not None
     assert snapshot.errors == ["cpuinfo: boom"]
@@ -47,7 +48,7 @@ def test_one_failure_does_not_stop_the_rest():
 
 def test_unauthorized_device_runs_no_shell_commands():
     adb = FakeAdb(state="unauthorized")
-    snapshot = collect(adb, None, None, {"battery"})
+    snapshot = collect(adb, None, None, {"device"})
     assert snapshot.devices == [DeviceInfo("SER", "unauthorized")]
     assert adb.commands == []
 
@@ -73,3 +74,15 @@ def test_shell_arguments_are_quoted():
     adb = FakeAdb()
     adb.shell("SER", "dumpsys", "activity", "services", "a.b; reboot")
     assert adb.commands == ["dumpsys activity services 'a.b; reboot'"]
+
+
+def test_one_row_per_app_with_children_for_extra_processes():
+    entries = list_entries(parse_ps(
+        PS + "21000 900 375808 /data/usr/bin/python3.12 -u /data/usr/bin/hass\n"))
+    app = next(e for e in entries if e.target.whole_package)
+    assert (app.title, app.detail, app.rss) == ("dev.hacore.android", "2 processes", 138752)
+    assert [e.title for e in entries if e.child] == [":ha", "main process"]
+    hass = next(e for e in entries if e.title == "python3.12 hass")
+    assert not hass.is_app
+    assert hass.matches("hass") and hass.matches("21000") and not hass.matches("2100")
+    assert app.matches("20193")

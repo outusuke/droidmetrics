@@ -149,11 +149,17 @@ def test_devices():
     devices = p.parse_devices(text)
     assert [d.state for d in devices] == ["device", "unauthorized", "offline", "no permissions"]
     assert devices[0].model == "SM_G991B"
+    assert [d.label for d in devices[:3]] == [
+        "SM G991B (USB)", "192.168.1.20:37001 (Wi-Fi)", "emulator-5554 (Emulator)"]
 
 
 def test_ps():
-    text = ("  PID   RSS ARGS\n    2     0 [kthreadd]\n20193 88752 dev.hacore.android:ha\n"
-            "21000 375808 /data/data/com.termux/files/usr/bin/python3.12 /data/x/bin/hass\n")
-    ha, hass = p.parse_ps(text)
+    text = ("  PID  PPID   RSS ARGS\n    2     0     0 [kthreadd]\n  700     1 90000 zygote64\n"
+            "20193   700 88752 dev.hacore.android:ha\n"
+            "  867     1  3000 android.hardware.atrace@1.0-service\n"
+            "21000   900 375808 /data/data/com.termux/files/usr/bin/python3.12 /data/x/bin/hass\n"
+            "30001   901  3000 ps -A -o PID,PPID,RSS,ARGS\n")
+    zygote, ha, hal, hass = p.parse_ps(text)
+    assert (zygote.package, hal.package) == (None, None)
     assert (ha.package, ha.rss) == ("dev.hacore.android", 88752)
     assert (hass.name, hass.package) == ("python3.12", None)
