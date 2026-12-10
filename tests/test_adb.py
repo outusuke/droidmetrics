@@ -10,9 +10,9 @@ PS = ("700 1 90000 zygote64\n20193 700 88752 dev.hacore.android:ha\n"
 
 
 class FakeAdb(Adb):
-    def __init__(self, state="device", fail=()):
+    def __init__(self, state="device", fail=(), sdk="34"):
         super().__init__("adb")
-        self.state, self.fail, self.commands = state, fail, []
+        self.state, self.fail, self.sdk, self.commands = state, fail, sdk, []
 
     def run(self, *args, timeout=20):
         if args[0] == "devices":
@@ -23,6 +23,10 @@ class FakeAdb(Adb):
             raise AdbError("boom")
         if command.startswith("ps"):
             return PS
+        if command.startswith("getprop"):
+            return self.sdk
+        if "exit-info" in command:
+            return (SAMPLES / "exit_info.txt").read_text()
         if command.startswith("dumpsys meminfo"):
             return (SAMPLES / "meminfo_ha.txt").read_text()
         return ""
@@ -36,6 +40,20 @@ def test_package_target_scopes_every_dumpsys():
     assert "dumpsys activity processes dev.hacore.android" in adb.commands
     assert "dumpsys activity services dev.hacore.android" in adb.commands
     assert "dumpsys meminfo" not in adb.commands
+
+
+def test_exit_info_is_read_on_android_11_and_later():
+    adb = FakeAdb()
+    snapshot = collect(adb, None, Target("dev.hacore.android", whole_package=True), {"state"})
+    assert "dumpsys activity exit-info dev.hacore.android" in adb.commands
+    assert [e.reason for e in snapshot.exits] == ["LOW_MEMORY", "CRASH_NATIVE", "OTHER"]
+
+
+def test_exit_info_is_skipped_before_android_11():
+    adb = FakeAdb(sdk="29")
+    snapshot = collect(adb, None, Target("dev.hacore.android", whole_package=True), {"state"})
+    assert snapshot.exits is None
+    assert not any("exit-info" in c for c in adb.commands)
 
 
 def test_one_failure_does_not_stop_the_rest():

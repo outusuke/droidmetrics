@@ -77,8 +77,9 @@ only grows while the process is selected.
 ## What it runs
 
 Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected process, and
-`dumpsys cpuinfo`. The Process state page adds `dumpsys activity processes|services <package>`, and
-the Device page adds `dumpsys battery` and `dumpsys thermalservice`, only while open.
+`dumpsys cpuinfo`. The Process state page adds `dumpsys activity processes|services|exit-info
+<package>` (exit-info only on Android 11+), and the Device page adds `dumpsys battery` and
+`dumpsys thermalservice`, only while open.
 
 The Device page also needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
 It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats and
@@ -102,5 +103,6 @@ updating):
     adb shell dumpsys thermalservice > tests/samples/thermal.txt
     adb shell dumpsys activity processes dev.hacore.android > tests/samples/activity_processes.txt
     adb shell dumpsys activity services dev.hacore.android > tests/samples/activity_services.txt
+    adb shell dumpsys activity exit-info dev.hacore.android > tests/samples/exit_info.txt
 
 Real dumps contain package names and other device details, so review them before sharing.

@@ -107,6 +107,10 @@ class Adb:
         return parsers.parse_activity_services(
             self.shell(serial, "dumpsys", "activity", "services", package))
 
+    def exit_info(self, serial, package):
+        return parsers.parse_exit_info(
+            self.shell(serial, "dumpsys", "activity", "exit-info", package))
+
     def pair(self, address, code):
         return self.run("pair", address, code, timeout=30).strip()
 
@@ -208,6 +212,7 @@ class Snapshot:
     thermal: object = None
     states: list | None = None
     services: list | None = None
+    exits: list | None = None
     sdk: int | None = None
     adb_missing: bool = False
     errors: list = field(default_factory=list)
@@ -260,6 +265,9 @@ def collect(adb, serial, target, wants):
                                           adb.activity_processes, serial, package)
                 snapshot.services = attempt("activity services",
                                             adb.activity_services, serial, package)
+                # ApplicationExitInfo was added in Android 11 (API 30).
+                if (snapshot.sdk or 0) >= 30:
+                    snapshot.exits = attempt("exit-info", adb.exit_info, serial, package)
     except AdbNotFound:
         snapshot.adb_missing = True
     return snapshot

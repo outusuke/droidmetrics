@@ -1,0 +1,14 @@
+ACTIVITY MANAGER EXIT INFO (dumpsys activity exit-info)
+Package: dev.hacore.android
+  ApplicationExitInfo #0:
+    timestamp=2026-12-09 03:12:44.512 pid=20001 realUid=10345 packageUid=10345 definingUid=10345 user=0
+    process=dev.hacore.android:ha reason=3 (LOW_MEMORY) subreason=0 (UNKNOWN) status=0
+    importance=400 pss=210MB rss=95MB description=lmkd state=empty trace=null
+  ApplicationExitInfo #1:
+    timestamp=2026-12-08 21:05:10.101 pid=19877 realUid=10345 packageUid=10345 definingUid=10345 user=0
+    process=dev.hacore.android reason=5 (CRASH_NATIVE) subreason=0 (UNKNOWN) status=11
+    importance=100 pss=80MB rss=60MB description=null state=empty trace=null
+  ApplicationExitInfo #2:
+    timestamp=2026-12-07 08:00:01.000 pid=19000 realUid=10345 packageUid=10345 definingUid=10345 user=0
+    process=null reason=13 (OTHER) subreason=2 (TOO_MANY_CACHED) status=0
+    importance=125 pss=0 rss=0 description= state=empty trace=null

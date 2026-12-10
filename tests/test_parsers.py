@@ -125,6 +125,21 @@ def test_activity_services():
     assert (idle.pid, idle.foreground, idle.started) == (None, None, False)
 
 
+def test_exit_info():
+    low_memory, crash, other = p.parse_exit_info(sample("exit_info.txt"))
+    assert (low_memory.reason, low_memory.process, low_memory.pid) == (
+        "LOW_MEMORY", "dev.hacore.android:ha", 20001)
+    assert (low_memory.timestamp, low_memory.description) == ("2026-12-09 03:12:44", "lmkd")
+    assert (crash.reason, crash.status, crash.description) == ("CRASH_NATIVE", 11, None)
+    assert (other.process, other.subreason, other.description) == (None, "TOO_MANY_CACHED", None)
+
+
+def test_exit_reason_labels():
+    assert p.exit_reason_label("LOW_MEMORY") == "Low memory"
+    assert p.exit_reason_label("CRASH_NATIVE") == "Native crash"
+    assert p.exit_reason_label(None) is None
+
+
 @pytest.mark.parametrize("adj,label", [(-800, "System / persistent"), (0, "Foreground"),
                                        (200, "Perceptible"), (905, "Cached"), (None, None)])
 def test_oom_labels(adj, label):
@@ -139,6 +154,7 @@ def test_missing_input_gives_none_everywhere():
     assert p.parse_cpuinfo("").load is None
     assert p.parse_activity_processes("") == []
     assert p.parse_activity_services("") == []
+    assert p.parse_exit_info("") == []
 
 
 def test_devices():

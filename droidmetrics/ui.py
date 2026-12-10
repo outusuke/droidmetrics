@@ -835,6 +835,20 @@ class Window(Gtk.ApplicationWindow):
         if not snapshot.services:
             self.state_box.append(label("No services reported."))
 
+        self.state_box.append(label("Recent exits", css="title-3"))
+        if snapshot.sdk is not None and snapshot.sdk < 30:
+            self.state_box.append(label("Exit reasons need Android 11 or later."))
+        elif snapshot.exits is None:
+            self.state_box.append(label("Exit reasons are not available."))
+        elif not snapshot.exits:
+            self.state_box.append(label("No exits recorded."))
+        else:
+            rows = [[(parsers.exit_reason_label(e.reason) or MISSING,
+                      e.description or (e.subreason if e.subreason != "UNKNOWN" else None)),
+                     text_or_missing(e.timestamp), text_or_missing(e.process)]
+                    for e in snapshot.exits]
+            self.state_box.append(table(rows, ["Reason", "Time", "Process"]))
+
     def add_raw(self, title, text, expanded):
         expander = Gtk.Expander(label=title, expanded=title in expanded)
         body = label(text, selectable=True)

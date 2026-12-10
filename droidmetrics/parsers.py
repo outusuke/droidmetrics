@@ -471,3 +471,44 @@ def parse_activity_services(text):
             raw=raw,
         ))
     return services
+
+
+EXIT_LABELS = {"CRASH_NATIVE": "Native crash", "ANR": "App not responding",
+               "EXIT_SELF": "Exited on its own"}
+
+
+def exit_reason_label(name):
+    if name is None:
+        return None
+    return EXIT_LABELS.get(name, name.replace("_", " ").capitalize())
+
+
+@dataclass
+class ExitInfo:
+    timestamp: str | None = None
+    pid: int | None = None
+    process: str | None = None
+    reason: str | None = None
+    subreason: str | None = None
+    status: int | None = None
+    importance: int | None = None
+    description: str | None = None
+
+
+def parse_exit_info(text):
+    blocks = re.split(r"^\s*ApplicationExitInfo\b.*$", text, flags=re.M)[1:]
+    exits = []
+    for block in blocks:
+        description = _find(r"\bdescription=(.*?)(?=\s+state=|\s*$)", block)
+        process = _find(r"\bprocess=(\S+)", block)
+        exits.append(ExitInfo(
+            timestamp=_find(r"\btimestamp=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)", block),
+            pid=_int(_find(r"\bpid=(\d+)", block)),
+            process=None if process == "null" else process,
+            reason=_find(r"\breason=\d+ \((\w+)\)", block),
+            subreason=_find(r"\bsubreason=\d+ \((\w+)\)", block),
+            status=_int(_find(r"\bstatus=(-?\d+)", block)),
+            importance=_int(_find(r"\bimportance=(\d+)", block)),
+            description=description if description not in (None, "", "null") else None,
+        ))
+    return exits
