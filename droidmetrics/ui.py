@@ -139,15 +139,16 @@ class ProcessRow(Gtk.ListBoxRow):
         self.set_child(box)
         self.update(entry)
 
-    def update(self, entry):
+    def update(self, entry, size=None):
         self.entry = entry
         self.title.set_label(entry.title)
         self.detail.set_label(entry.detail)
-        self.size.set_label(short_size(entry.rss))
+        self.size.set_label(short_size(entry.rss if size is None else size))
         self.get_child().set_margin_start(24 if entry.child else 6)
         summed = (" (summed, so shared pages count more than once)"
                   if "processes" in entry.detail else "")
-        self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\nRSS from ps{summed}")
+        source = "RSS from ps" if size is None else "PSS including swap, from dumpsys meminfo"
+        self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\n{source}{summed}")
 
 
 def table(rows, header=None):
@@ -466,16 +467,25 @@ class Window(Gtk.ApplicationWindow):
         a, b = key(first), key(second)
         return (a > b) - (a < b)
 
+    def using_pss(self):
+        return self.order.get_selected() == PSS_ORDER and bool(self.pss_by_pid)
+
+    def pss_size(self, entry):
+        pids = (entry.target.pid,) if entry.child else entry.pids
+        return sum(self.pss_by_pid.get(pid, 0) for pid in pids)
+
+    def shown_size(self, entry):
+        return self.pss_size(entry) if self.using_pss() else None
+
     def rank(self, entry):
-        if self.order.get_selected() == PSS_ORDER and self.pss_by_pid:
-            size = sum(self.pss_by_pid.get(pid, 0) for pid in entry.pids)
-        else:
-            size = entry.group_rss
+        size = sum(self.pss_by_pid.get(pid, 0) for pid in entry.pids) if self.using_pss() \
+            else entry.group_rss
         return entry.group_name.lower(), size
 
     def resort(self):
         for row in self.rows.values():
             self.group_rank[row.entry.group] = self.rank(row.entry)
+            row.update(row.entry, self.shown_size(row.entry))
         self.process_list.invalidate_sort()
 
     def on_order_changed(self):
@@ -516,9 +526,10 @@ class Window(Gtk.ApplicationWindow):
         for entry in entries:
             self.group_rank.setdefault(entry.group, self.rank(entry))
             if entry.key in self.rows:
-                self.rows[entry.key].update(entry)
+                self.rows[entry.key].update(entry, self.shown_size(entry))
             else:
                 self.rows[entry.key] = ProcessRow(entry)
+                self.rows[entry.key].update(entry, self.shown_size(entry))
                 self.process_list.append(self.rows[entry.key])
         self.process_list.invalidate_filter()
         if self.target and not self.process_list.get_selected_row():
