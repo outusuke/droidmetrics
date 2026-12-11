@@ -108,10 +108,17 @@ def parse_ps(text):
             uids.setdefault(uid, set()).add(process.package)
     # Below 10000 are system uids that many packages share.
     for uid, process in processes:
-        owners = uids.get(uid, ())
-        if not process.package and uid >= 10000 and len(owners) == 1:
-            process.owner = next(iter(owners))
+        if not process.package and uid >= 10000:
+            process.owner = _uid_owner(uids.get(uid, ()))
     return [process for _, process in processes]
+
+
+def _uid_owner(packages):
+    # Plugins like com.termux.api share their app's uid; the base package owns the natives.
+    base = min(packages, key=len, default=None)
+    if base and all(p == base or p.startswith(base + ".") for p in packages):
+        return base
+    return None
 
 
 @dataclass
