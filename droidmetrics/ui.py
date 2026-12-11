@@ -6,7 +6,7 @@ from collections import deque
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 try:
     gi.require_version("Adw", "1")
@@ -144,6 +144,40 @@ class ProcessRow(Gtk.ListBoxRow):
         box.append(self.size)
         self.set_child(box)
         self.update(entry)
+        click = Gtk.GestureClick(button=3)
+        click.connect("pressed", lambda *_: self.show_menu())
+        self.add_controller(click)
+        press = Gtk.GestureLongPress()
+        press.connect("pressed", lambda *_: self.show_menu())
+        self.add_controller(press)
+
+    def copy_items(self):
+        entry = self.entry
+        pids = (entry.target.pid,) if entry.child or not entry.is_app else entry.pids
+        items = []
+        if entry.target.cmdline:
+            items.append(("Copy command line", entry.target.cmdline))
+        items.append(("Copy name", entry.target.name))
+        label_text = "Copy PIDs" if len(pids) > 1 else "Copy PID"
+        items.append((label_text, " ".join(map(str, pids))))
+        return items
+
+    def copy(self, text):
+        self.get_clipboard().set(text)
+
+    def show_menu(self):
+        popover = Gtk.Popover(has_arrow=True)
+        popover.set_parent(self)
+        box = vbox(0)
+        for title, text in self.copy_items():
+            button = Gtk.Button(label=title)
+            button.add_css_class("flat")
+            button.get_child().set_xalign(0)
+            button.connect("clicked", lambda _b, t=text: (self.copy(t), popover.popdown()))
+            box.append(button)
+        popover.set_child(box)
+        popover.connect("closed", lambda p: GLib.idle_add(p.unparent))
+        popover.popup()
 
     def set_expanded(self, expanded):
         self.arrow.set_icon_name("pan-down-symbolic" if expanded else "pan-end-symbolic")
@@ -160,7 +194,8 @@ class ProcessRow(Gtk.ListBoxRow):
         self.arrow.set_can_target(expandable)
         summed = (" (summed, so shared pages count more than once)"
                   if "processes" in entry.detail else "")
-        self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\n{source}{summed}")
+        self.set_tooltip_text(
+            f"{entry.target.cmdline or entry.title}\n{source}{summed}\nRight-click to copy")
 
 
 def table(rows, header=None):
@@ -397,6 +432,9 @@ class Window(Gtk.ApplicationWindow):
         self.process_list.set_filter_func(self.row_visible)
         self.process_list.set_sort_func(self.compare_rows)
         self.process_list.connect("row-activated", self.on_row_activated)
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self.on_list_key)
+        self.process_list.add_controller(keys)
         sidebar.append(scrolled(self.process_list))
         return sidebar
 
@@ -490,6 +528,14 @@ class Window(Gtk.ApplicationWindow):
         if row.entry.child and row.entry.group not in self.expanded:
             return False
         return row.entry.is_app or self.scope.get_selected() == 1
+
+    def on_list_key(self, _controller, keyval, _code, state):
+        row = self.process_list.get_selected_row()
+        control = state & Gdk.ModifierType.CONTROL_MASK
+        if not (row and control and keyval in (Gdk.KEY_c, Gdk.KEY_C)):
+            return False
+        row.copy(row.copy_items()[0][1])
+        return True
 
     def toggle_group(self, group):
         self.expanded ^= {group}
