@@ -23,6 +23,8 @@ class FakeAdb(Adb):
             raise AdbError("boom")
         if command.startswith("ps"):
             return PS
+        if command.startswith("sh -c"):
+            return "/proc/20193/status:VmSwap:\t   5700 kB\n"
         if command.startswith("getprop"):
             return self.sdk
         if "procstats" in command:
@@ -42,6 +44,16 @@ def test_package_target_scopes_every_dumpsys():
     assert "dumpsys activity processes dev.hacore.android" in adb.commands
     assert "dumpsys activity services dev.hacore.android" in adb.commands
     assert "dumpsys meminfo" not in adb.commands
+
+
+def test_swap_is_read_with_the_process_list():
+    snapshot = collect(FakeAdb(), None, None, set())
+    assert snapshot.swap_by_pid == {20193: 5700}
+
+
+def test_unreadable_swap_is_not_an_error():
+    snapshot = collect(FakeAdb(fail=("VmSwap",)), None, None, set())
+    assert snapshot.swap_by_pid == {} and snapshot.errors == []
 
 
 def test_exit_info_is_read_on_android_11_and_later():

@@ -26,7 +26,7 @@ HISTORY_LENGTH = 600
 VIEWS = (None, 6, 12, 24)  # hours of procstats history; None is the live graph
 WINDOW_HOURS = (3, 6, 12, 24)
 DUMP_MIN_SECONDS = 120
-PSS_ORDER, NAME_ORDER = 1, 2
+PSS_ORDER, SWAP_ORDER, NAME_ORDER = 1, 2, 3
 
 DEVICE_HELP = {
     "unauthorized": ("Device is unauthorized",
@@ -139,7 +139,7 @@ class ProcessRow(Gtk.ListBoxRow):
         self.set_child(box)
         self.update(entry)
 
-    def update(self, entry, size=None):
+    def update(self, entry, size=None, source="RSS from ps"):
         self.entry = entry
         self.title.set_label(entry.title)
         self.detail.set_label(entry.detail)
@@ -147,7 +147,6 @@ class ProcessRow(Gtk.ListBoxRow):
         self.get_child().set_margin_start(24 if entry.child else 6)
         summed = (" (summed, so shared pages count more than once)"
                   if "processes" in entry.detail else "")
-        source = "RSS from ps" if size is None else "PSS including swap, from dumpsys meminfo"
         self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\n{source}{summed}")
 
 
@@ -278,6 +277,7 @@ class Window(Gtk.ApplicationWindow):
         self.system_fetched = 0
         self.pss_fetched = 0
         self.pss_by_pid = {}
+        self.swap_by_pid = {}
         self.pss_busy = self.pss_resort = False
         self.dump_fetched = 0
         self.dump_busy = False
@@ -368,7 +368,7 @@ class Window(Gtk.ApplicationWindow):
         self.scope = Gtk.DropDown.new_from_strings(["Apps", "All processes"])
         self.scope.connect("notify::selected", lambda *_: self.process_list.invalidate_filter())
         self.order = Gtk.DropDown.new_from_strings(
-            ["Sort: memory", "Sort: PSS + swap", "Sort: name"])
+            ["Sort: memory", "Sort: PSS + swap", "Sort: RSS + swap", "Sort: name"])
         self.order.connect("notify::selected", lambda *_: self.on_order_changed())
         controls.append(self.scope)
         controls.append(self.order)
@@ -470,27 +470,47 @@ class Window(Gtk.ApplicationWindow):
     def using_pss(self):
         return self.order.get_selected() == PSS_ORDER and bool(self.pss_by_pid)
 
-    def pss_size(self, entry):
-        pids = (entry.target.pid,) if entry.child else entry.pids
-        return sum(self.pss_by_pid.get(pid, 0) for pid in pids)
+    def own_pids(self, entry):
+        return (entry.target.pid,) if entry.child else entry.pids
+
+    def swap_of(self, pids):
+        return sum(self.swap_by_pid.get(pid, 0) for pid in pids)
 
     def shown_size(self, entry):
-        return self.pss_size(entry) if self.using_pss() else None
+        if self.using_pss():
+            return sum(self.pss_by_pid.get(pid, 0) for pid in self.own_pids(entry))
+        if self.order.get_selected() == SWAP_ORDER:
+            return entry.rss + self.swap_of(self.own_pids(entry))
+        return None
+
+    def size_source(self):
+        if self.using_pss():
+            return "PSS including swap, from dumpsys meminfo"
+        if self.order.get_selected() == SWAP_ORDER:
+            return "RSS from ps plus VmSwap from /proc"
+        return "RSS from ps"
+
+    def show(self, row, entry):
+        row.update(entry, self.shown_size(entry), self.size_source())
 
     def rank(self, entry):
-        size = sum(self.pss_by_pid.get(pid, 0) for pid in entry.pids) if self.using_pss() \
-            else entry.group_rss
+        if self.using_pss():
+            size = sum(self.pss_by_pid.get(pid, 0) for pid in entry.pids)
+        elif self.order.get_selected() == SWAP_ORDER:
+            size = entry.group_rss + self.swap_of(entry.pids)
+        else:
+            size = entry.group_rss
         return entry.group_name.lower(), size
 
     def resort(self):
         for row in self.rows.values():
             self.group_rank[row.entry.group] = self.rank(row.entry)
-            row.update(row.entry, self.shown_size(row.entry))
+            self.show(row, row.entry)
         self.process_list.invalidate_sort()
 
     def update_sizes(self):
         for row in self.rows.values():
-            row.update(row.entry, self.shown_size(row.entry))
+            self.show(row, row.entry)
 
     def on_order_changed(self):
         self.resort()
@@ -531,10 +551,10 @@ class Window(Gtk.ApplicationWindow):
         for entry in entries:
             self.group_rank.setdefault(entry.group, self.rank(entry))
             if entry.key in self.rows:
-                self.rows[entry.key].update(entry, self.shown_size(entry))
+                self.show(self.rows[entry.key], entry)
             else:
                 self.rows[entry.key] = ProcessRow(entry)
-                self.rows[entry.key].update(entry, self.shown_size(entry))
+                self.show(self.rows[entry.key], entry)
                 self.process_list.append(self.rows[entry.key])
         self.process_list.invalidate_filter()
         if self.target and not self.process_list.get_selected_row():
@@ -590,6 +610,7 @@ class Window(Gtk.ApplicationWindow):
         self.reset_views()
         self.group_rank.clear()
         self.pss_by_pid = {}
+        self.swap_by_pid = {}
         self.pss_fetched = 0
         self.graph_names.splice(0, self.graph_names.get_n_items(), [])
         self.update_graphs()
@@ -681,6 +702,7 @@ class Window(Gtk.ApplicationWindow):
         self.latest = snapshot
         self.footer.set_label(errors or f"Updated {time.strftime('%H:%M:%S')}")
         if snapshot.processes is not None:
+            self.swap_by_pid = snapshot.swap_by_pid
             self.update_process_list()
             # Read once up front so choosing the PSS sort doesn't wait on the slow dump.
             if self.order.get_selected() == PSS_ORDER or not self.pss_fetched:

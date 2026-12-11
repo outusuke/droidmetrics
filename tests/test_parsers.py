@@ -78,6 +78,13 @@ def test_pss_by_process():
     assert p.parse_pss_by_process("") == {}
 
 
+def test_swap_by_pid():
+    text = ("/proc/1/status:VmSwap:\t       0 kB\n/proc/20193/status:VmSwap:\t   5700 kB\n"
+            "/proc/9/status:Name:\tx\n")
+    assert p.parse_swap_by_pid(text) == {1: 0, 20193: 5700}
+    assert p.parse_swap_by_pid("") == {}
+
+
 def test_cpuinfo():
     info = p.parse_cpuinfo(sample("cpuinfo.txt"))
     assert info.load == (8.32, 7.9, 7.51)

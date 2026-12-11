@@ -73,6 +73,9 @@ pages. The Device page covers system RAM, battery and thermal.
 SwapPss), read at most every 30 seconds. Until it arrives the order stays RSS-based, and
 processes missing from it count as zero.
 
+"Sort: RSS + swap" adds each process's `VmSwap` from `/proc/<pid>/status` to its `ps` RSS. It is
+approximate (shared pages count in full) but needs no slow dump and updates on every refresh.
+
 Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
 all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
 move while you are clicking.
@@ -82,7 +85,7 @@ only grows while the process is selected.
 
 ## What it runs
 
-Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected process, and
+Per refresh: `devices -l`, `ps`, a `grep` of `VmSwap` over `/proc/*/status`, `dumpsys meminfo <pid>` for each selected process, and
 `dumpsys cpuinfo`. The Process state page adds `dumpsys activity processes|services|exit-info
 <package>` (exit-info only on Android 11+), and the Device page adds `dumpsys battery` and
 `dumpsys thermalservice`, only while open.

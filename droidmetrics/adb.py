@@ -71,6 +71,11 @@ class Adb:
     def processes(self, serial):
         return parsers.parse_ps(self.shell(serial, "ps", "-A", "-o", parsers.PS_COLUMNS))
 
+    def swaps(self, serial):
+        # sh expands the glob on the device; "; true" tolerates processes exiting mid-read.
+        script = "grep -H '^VmSwap:' /proc/[0-9]*/status 2>/dev/null; true"
+        return parsers.parse_swap_by_pid(self.shell(serial, "sh", "-c", script))
+
     def sdk_version(self, serial):
         text = self.shell(serial, "getprop", "ro.build.version.sdk").strip()
         return int(text) if text.isdigit() else None
@@ -209,6 +214,7 @@ class Snapshot:
     devices: list = field(default_factory=list)
     serial: str | None = None
     processes: list | None = None
+    swap_by_pid: dict = field(default_factory=dict)
     selected: list = field(default_factory=list)
     memory: dict = field(default_factory=dict)  # pid -> ProcessMemory
     cpu: object = None
@@ -250,6 +256,12 @@ def collect(adb, serial, target, wants):
         if device is None or device.state != "device":
             return snapshot
         snapshot.processes = attempt("ps", adb.processes, serial)
+        try:
+            snapshot.swap_by_pid = adb.swaps(serial)
+        except AdbNotFound:
+            raise
+        except AdbError:
+            pass  # unreadable swap just leaves the RSS + swap sort on plain RSS
         if target and snapshot.processes is not None:
             snapshot.selected = target.matches(snapshot.processes)
             for process in snapshot.selected:

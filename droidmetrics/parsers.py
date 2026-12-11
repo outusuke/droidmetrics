@@ -198,6 +198,11 @@ def parse_meminfo(text):
     return results
 
 
+def parse_swap_by_pid(text):
+    return {int(m[1]): int(m[2])
+            for m in re.finditer(r"^/proc/(\d+)/status:VmSwap:\s*(\d+)\s*kB", text, re.M)}
+
+
 @dataclass
 class SystemMemory:
     total: int | None = None
