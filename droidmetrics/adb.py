@@ -7,7 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import parsers
+from . import kills, parsers
 
 
 class AdbError(Exception):
@@ -129,6 +129,24 @@ class Adb:
                 if found:
                     return found
         return {}
+
+    def kill_history(self, serial):
+        found, errors = [], []
+        try:
+            found += kills.parse_exit_records(
+                self.shell(serial, "dumpsys", "activity", "exit-info", timeout=30))
+        except AdbError as error:
+            errors.append(f"exit records: {error}")
+        # Filtered on the phone so a busy log isn't copied over Wi-Fi.
+        script = (f"logcat -d -v epoch -b main,system,events 2>/dev/null"
+                  f" | grep -E '{kills.LOG_PATTERN}'; true")
+        try:
+            found += kills.parse_kill_log(self.shell(serial, "sh", "-c", script, timeout=30))
+        except AdbError as error:
+            errors.append(f"log: {error}")
+        if errors and not found:
+            raise AdbError("; ".join(errors))
+        return kills.merge(found)
 
     def kill(self, serial, pid):
         try:

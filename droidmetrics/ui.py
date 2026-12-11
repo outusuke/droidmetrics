@@ -14,7 +14,7 @@ try:
 except (ValueError, ImportError):
     Adw = None
 
-from . import parsers  # noqa: E402
+from . import kills, parsers  # noqa: E402
 from .adb import Adb, collect, group_totals, list_entries  # noqa: E402
 from .history import history_blocks  # noqa: E402
 from .ticks import time_ticks  # noqa: E402
@@ -26,6 +26,13 @@ HISTORY_LENGTH = 600
 VIEWS = (None, 6, 12, 24)  # hours of procstats history; None is the live graph
 WINDOW_HOURS = (3, 6, 12, 24)
 DUMP_MIN_SECONDS = 120
+KILLS_MIN_SECONDS = 60
+KILLS_SHOWN = 200
+PHANTOM_HINT = (
+    "Android 12 and later stop extra processes that apps start (Termux's shells, python…) "
+    "with its “phantom process killer”. To turn it off on Android 14+: Developer options → "
+    "Disable child process restrictions. On Android 12L and 13 run:\n"
+    "adb shell settings put global settings_enable_monitor_phantom_procs false")
 PSS_ORDER, SWAP_ORDER, NAME_ORDER = 1, 2, 3
 PHONE_HOURS = (6, 12, 24)
 PHONE_MIN_SECONDS = 120
@@ -412,6 +419,7 @@ class Window(Gtk.ApplicationWindow):
         self.add_memory_page()
         self.add_cpu_page()
         self.state_box = self.add_page("state", "Process state")
+        self.add_kills_page()
         self.add_device_page()
         self.pages.connect("notify::visible-child-name", lambda *_: self.on_page_changed())
         self.reset_views()
@@ -512,6 +520,104 @@ class Window(Gtk.ApplicationWindow):
         why = Gtk.Expander(label="Why do the tools disagree?")
         why.set_child(label(EXPLANATION, markup=True, wrap=True))
         box.append(why)
+
+    def add_kills_page(self):
+        box = self.add_page("kills", "Kills")
+        top = Gtk.Box(spacing=12)
+        self.kills_only = Gtk.CheckButton(label="Only the selected app")
+        self.kills_only.connect("toggled", lambda *_: self.show_kills())
+        top.append(self.kills_only)
+        refresh = Gtk.Button(label="Refresh")
+        refresh.connect("clicked", lambda *_: self.refresh_kills(force=True))
+        top.append(refresh)
+        box.append(top)
+        box.append(label("From Android's exit records, which cover apps, and the system log, "
+                         "which also covers processes apps start, like Termux's. The log is "
+                         "small, so its older entries roll off.", wrap=True, css="dim-label"))
+        self.phantom_hint = label(PHANTOM_HINT, wrap=True, selectable=True)
+        self.phantom_hint.add_css_class("card")
+        self.phantom_hint.set_visible(False)
+        box.append(self.phantom_hint)
+        self.kills_box = vbox()
+        box.append(self.kills_box)
+        self.kills, self.kills_message = None, "Reading…"
+        self.kills_fetched, self.kills_busy = 0, False
+
+    def refresh_kills(self, force=False):
+        if (self.pages.get_visible_child_name() != "kills" or self.kills_busy or not self.serial
+                or (not force and time.monotonic() - self.kills_fetched < KILLS_MIN_SECONDS)):
+            return
+        self.kills_busy = True
+        generation, serial = self.generation, self.serial
+
+        def done(result, error):
+            self.kills_busy = False
+            if generation != self.generation:
+                return
+            self.kills_fetched = time.monotonic()
+            self.kills = result
+            self.kills_message = f"Could not read kills: {error}" if error else ""
+            self.show_kills()
+
+        self.run_async(lambda: self.adb.kill_history(serial), done)
+
+    def kills_filter(self):
+        if not self.target or not self.latest:
+            return None
+        package = self.target.name.split(":")[0]
+        if not self.target.whole_package:
+            selected = next(iter(self.latest.selected), None)
+            package = (selected.package or selected.owner or package) if selected else package
+        uid = next((p.uid for p in self.latest.processes or []
+                    if package in (p.package, p.owner)), None)
+        return package, uid
+
+    def show_kills(self):
+        clear(self.kills_box)
+        found = self.kills_filter()
+        self.kills_only.set_sensitive(found is not None)
+        self.kills_only.set_label(f"Only {found[0]}" if found else "Only the selected app")
+        if self.kills is None:
+            self.kills_box.append(label(self.kills_message or "Reading…"))
+            return
+        shown = self.kills
+        if found and self.kills_only.get_active():
+            shown = [k for k in shown if kills.belongs_to(k, *found)]
+        self.phantom_hint.set_visible(any(k.phantom for k in shown))
+        if not shown:
+            self.kills_box.append(label("No kills or crashes found."))
+            return
+        grid = Gtk.Grid(column_spacing=24, row_spacing=8)
+        for x, title in enumerate(["When", "Process", "Why", "Memory"]):
+            grid.attach(label(title, css="heading"), x, 0, 1, 1)
+        for y, kill in enumerate(shown[:KILLS_SHOWN], start=1):
+            moment = time.localtime(kill.time)
+            same_year = moment.tm_year == time.localtime().tm_year
+            when = label(time.strftime("%b %d %H:%M:%S" if same_year else "%b %d %Y %H:%M",
+                                       moment))
+            when.add_css_class("numeric")
+            grid.attach(when, 0, y, 1, 1)
+            process = vbox(0)
+            process.append(label(kill.process, selectable=True))
+            pid = label(f"pid {kill.pid}" if kill.pid else "", css="dim-label")
+            pid.add_css_class("caption")
+            process.append(pid)
+            grid.attach(process, 1, y, 1, 1)
+            why = vbox(0)
+            why.append(label(kill.reason))
+            if kill.detail:
+                note = label(kill.detail, css="dim-label", wrap=True, selectable=True)
+                note.add_css_class("caption")
+                note.set_max_width_chars(48)
+                why.append(note)
+            grid.attach(why, 2, y, 1, 1)
+            sizes = [f"{name} {short_size(kb)}" for name, kb in
+                     (("RSS", kill.rss_kb), ("PSS", kill.pss_kb), ("swap", kill.swap_kb)) if kb]
+            grid.attach(label("\n".join(sizes) or MISSING), 3, y, 1, 1)
+        self.kills_box.append(grid)
+        if len(shown) > KILLS_SHOWN:
+            self.kills_box.append(label(f"Showing the newest {KILLS_SHOWN} of {len(shown)}.",
+                                        css="dim-label"))
 
     def add_cpu_page(self):
         box = self.add_page("cpu", "CPU")
@@ -848,6 +954,7 @@ class Window(Gtk.ApplicationWindow):
         self.serial = serial
         self.generation += 1
         self.target = self.compare = self.latest = None
+        self.kills, self.kills_message, self.kills_fetched = None, "Reading…", 0
         self.history.clear()
         self.system_fetched = self.phone_fetched = 0
         self.reset_dump()
@@ -959,6 +1066,9 @@ class Window(Gtk.ApplicationWindow):
         self.refresh_dump()
         # Only redraw a page whose data this refresh actually asked for.
         page = self.pages.get_visible_child_name()
+        if page == "kills":
+            self.show_kills()
+            self.refresh_kills()
         if page == "state" and page in wants:
             self.update_state(snapshot)
         elif page == "device":

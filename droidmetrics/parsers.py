@@ -71,6 +71,8 @@ class Process:
     cmdline: str
     from_zygote: bool = False
     owner: str | None = None  # app a native process runs as, e.g. python3 under com.termux
+    uid: int | None = None
+    ppid: int | None = None
 
     @property
     def package(self):
@@ -102,7 +104,7 @@ def parse_ps(text):
         if rss == 0 or cmdline.startswith("[") or cmdline.endswith(PS_COLUMNS):
             continue
         name = cmdline.split()[0].rsplit("/", 1)[-1]
-        process = Process(pid, rss, name, cmdline, parent in zygotes)
+        process = Process(pid, rss, name, cmdline, parent in zygotes, uid=uid, ppid=parent)
         processes.append((uid, process))
         if process.package:
             uids.setdefault(uid, set()).add(process.package)
