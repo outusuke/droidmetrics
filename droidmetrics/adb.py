@@ -130,6 +130,29 @@ class Adb:
                     return found
         return {}
 
+    def kill(self, serial, pid):
+        try:
+            self.shell(serial, "kill", pid)
+        except AdbError as error:
+            if "not permitted" not in str(error).lower():
+                raise
+            # adb's shell user can only signal its own processes; su covers rooted phones.
+            try:
+                self.shell(serial, "su", "-c", f"kill {int(pid)}")
+            except AdbError:
+                raise AdbError("Android only lets adb kill another app's process on a rooted "
+                               "phone. Force stop or restart the app instead.") from error
+
+    def force_stop(self, serial, package):
+        self.shell(serial, "am", "force-stop", package)
+
+    def restart(self, serial, package):
+        self.force_stop(serial, package)
+        output = self.shell(serial, "monkey", "-p", package,
+                            "-c", "android.intent.category.LAUNCHER", "1")
+        if "aborted" in output:
+            raise AdbError(f"{package} was stopped but has no launcher screen to start again")
+
     def pair(self, address, code):
         return self.run("pair", address, code, timeout=30).strip()
 

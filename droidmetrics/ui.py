@@ -124,8 +124,9 @@ def scrolled(child):
 
 
 class ProcessRow(Gtk.ListBoxRow):
-    def __init__(self, entry, on_toggle):
+    def __init__(self, entry, on_toggle, actions):
         super().__init__()
+        self.actions = actions
         box = Gtk.Box(spacing=8, margin_start=6, margin_end=6, margin_top=3, margin_bottom=3)
         self.arrow = Gtk.Button(icon_name="pan-end-symbolic", valign=Gtk.Align.CENTER)
         self.arrow.add_css_class("flat")
@@ -174,6 +175,15 @@ class ProcessRow(Gtk.ListBoxRow):
             button.add_css_class("flat")
             button.get_child().set_xalign(0)
             button.connect("clicked", lambda _b, t=text: (self.copy(t), popover.popdown()))
+            box.append(button)
+        actions = self.actions(self.entry)
+        if actions:
+            box.append(Gtk.Separator(margin_top=4, margin_bottom=4))
+        for title, function in actions:
+            button = Gtk.Button(label=title)
+            button.add_css_class("flat")
+            button.get_child().set_xalign(0)
+            button.connect("clicked", lambda _b, f=function: (popover.popdown(), f()))
             box.append(button)
         popover.set_child(box)
         popover.connect("closed", lambda p: GLib.idle_add(p.unparent))
@@ -537,6 +547,57 @@ class Window(Gtk.ApplicationWindow):
         row.copy(row.copy_items()[0][1])
         return True
 
+    def row_actions(self, entry):
+        serial, actions = self.serial, []
+        if entry.child or not entry.is_app:
+            pid, name = entry.target.pid, entry.title
+            actions.append(("Kill process…", lambda: self.confirm(
+                f"Kill {name}?", f"Sends SIGTERM to pid {pid}. Unsaved work in it may be lost.",
+                "Kill", lambda: self.adb.kill(serial, pid))))
+        if entry.is_app:
+            package = entry.group
+            actions.append(("Restart app…", lambda: self.confirm(
+                f"Restart {package}?", "Stops every process of the app, then opens it again.",
+                "Restart", lambda: self.adb.restart(serial, package))))
+            actions.append(("Force stop app…", lambda: self.confirm(
+                f"Force stop {package}?", "Stops every process of the app until it is opened "
+                "again. Its alarms and background jobs are cancelled too.",
+                "Force stop", lambda: self.adb.force_stop(serial, package))))
+        return actions
+
+    def confirm(self, title, message, action, function):
+        dialog = Gtk.Window(title=title, transient_for=self, modal=True, default_width=380)
+        box = vbox(12, 16)
+        dialog.set_child(box)
+        text = label(message, wrap=True, selectable=True)
+        box.append(text)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        cancel = Gtk.Button(label="Cancel")
+        go = Gtk.Button(label=action)
+        go.add_css_class("destructive-action")
+        buttons.append(cancel)
+        buttons.append(go)
+        box.append(buttons)
+        cancel.connect("clicked", lambda *_: dialog.close())
+
+        def run(*_):
+            go.set_sensitive(False)
+            text.set_label("Working…")
+
+            def done(_result, error):
+                self.refresh()
+                if error is None:
+                    dialog.close()
+                    return
+                go.set_sensitive(True)
+                text.set_label(str(error))
+
+            self.run_async(function, done)
+
+        go.connect("clicked", run)
+        dialog.present()
+        cancel.grab_focus()
+
     def toggle_group(self, group):
         self.expanded ^= {group}
         for row in self.rows.values():
@@ -643,7 +704,7 @@ class Window(Gtk.ApplicationWindow):
             if entry.key in self.rows:
                 self.show(self.rows[entry.key], entry)
             else:
-                self.rows[entry.key] = ProcessRow(entry, self.toggle_group)
+                self.rows[entry.key] = ProcessRow(entry, self.toggle_group, self.row_actions)
                 self.rows[entry.key].set_expanded(entry.group in self.expanded)
                 self.show(self.rows[entry.key], entry)
                 self.process_list.append(self.rows[entry.key])
