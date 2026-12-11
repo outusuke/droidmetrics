@@ -328,7 +328,9 @@ class Window(Gtk.ApplicationWindow):
         self.rows = {}
         self.group_rank = {}
         self.expanded = set()
-        self.target = None
+        self.target = self.compare = None
+        self.target_title = self.compare_title = ""
+        self.compare_history = deque(maxlen=HISTORY_LENGTH)
         self.history = {}
         self.busy = self.system_busy = self.again = self.updating = False
         self.report = ""
@@ -462,6 +464,18 @@ class Window(Gtk.ApplicationWindow):
         self.copy_button.connect("clicked", lambda *_: self.get_clipboard().set(self.report))
         box.append(self.copy_button)
 
+        self.compare_box = vbox()
+        top = Gtk.Box(spacing=8)
+        top.append(label("Comparison", css="heading"))
+        stop = Gtk.Button(label="Stop comparing")
+        stop.connect("clicked", lambda *_: self.stop_compare())
+        top.append(stop)
+        self.compare_box.append(top)
+        self.compare_summary = label(wrap=True, selectable=True)
+        self.compare_box.append(self.compare_summary)
+        self.compare_graph = None
+        box.append(self.compare_box)
+
         row = Gtk.Box(spacing=8)
         row.append(label("History for", css="heading"))
         self.graph_names = Gtk.StringList()
@@ -549,6 +563,9 @@ class Window(Gtk.ApplicationWindow):
 
     def row_actions(self, entry):
         serial, actions = self.serial, []
+        if self.target and not self.is_target(entry.target):
+            actions.append((f"Compare with {self.target_title}",
+                            lambda: self.start_compare(entry)))
         if entry.child or not entry.is_app:
             pid, name = entry.target.pid, entry.title
             actions.append(("Kill process…", lambda: self.confirm(
@@ -721,14 +738,80 @@ class Window(Gtk.ApplicationWindow):
         return other.whole_package or (other.pid, other.cmdline) == (self.target.pid,
                                                                      self.target.cmdline)
 
+    def display_name(self, entry):
+        # App processes read best by full name; natives by their title, e.g. "python3 hass".
+        if entry.is_app and entry.target.name.startswith(entry.group):
+            return entry.target.name
+        return entry.title
+
+    def update_heading(self):
+        if self.compare:
+            self.heading.set_label(f"{self.target_title}  vs  {self.compare_title}")
+        else:
+            self.heading.set_label(self.target_title)
+
+    def start_compare(self, entry):
+        self.compare = entry.target
+        self.compare_title = self.display_name(entry)
+        self.reset_compare()
+        if self.pages.get_visible_child_name() != "memory":
+            self.pages.set_visible_child_name("memory")
+        self.refresh()
+
+    def reset_compare(self):
+        self.compare_history.clear()
+        if self.compare_graph:
+            self.compare_box.remove(self.compare_graph)
+        self.compare_graph = Graph([(self.target_title, BLUE), (self.compare_title, ORANGE)],
+                                   "MB")
+        self.compare_graph.set_note("PSS total (includes swap), summed over each side's processes")
+        self.compare_box.append(self.compare_graph)
+        self.compare_summary.set_label("Reading…")
+        self.update_heading()
+
+    def stop_compare(self):
+        self.compare = None
+        self.compare_box.set_visible(False)
+        self.update_heading()
+        self.refresh()
+
+    def record_compare(self, snapshot):
+        if not self.compare:
+            return
+
+        def pss(processes):
+            values = [snapshot.memory.get(p.pid) for p in processes]
+            if not values or any(m is None or m.pss_total is None for m in values):
+                return None
+            return sum(m.pss_total for m in values)
+
+        a, b = pss(snapshot.selected), pss(snapshot.compared)
+        self.compare_history.append((time.monotonic(),
+                                     *(None if v is None else v / 1000 for v in (a, b))))
+        self.compare_graph.set_samples(list(self.compare_history))
+        if a is None or b is None:
+            missing = self.target_title if a is None else self.compare_title
+            self.compare_summary.set_label(f"No PSS for {missing} (not running?)")
+            return
+        diff = b - a
+        more = self.compare_title if diff > 0 else self.target_title
+        verdict = f"{more} uses {short_size(abs(diff))} more" if diff else "Same PSS"
+        self.compare_summary.set_label(f"PSS total: {self.target_title} {short_size(a)} · "
+                                       f"{self.compare_title} {short_size(b)} — {verdict}")
+
     def on_row_activated(self, _list, row):
         self.target = row.entry.target
+        self.target_title = self.display_name(row.entry)
+        if self.compare and self.is_target(self.compare):
+            self.compare = None
+        if self.compare:
+            self.reset_compare()
         self.generation += 1
         for box in (self.memory_box, self.state_box, self.cpu_box):
             clear(box)
         self.reset_dump()
         self.memory_box.append(label("Reading…"))
-        self.heading.set_label(self.target.name if row.entry.is_app else row.entry.title)
+        self.update_heading()
         if self.pages.get_visible_child_name() == "device":
             self.pages.set_visible_child_name("memory")
         self.refresh()
@@ -740,7 +823,7 @@ class Window(Gtk.ApplicationWindow):
         self.memory_box.append(label("Click an app in the list to see its memory.",
                                      css="title-4"))
         self.heading.set_label("No app selected")
-        for widget in (self.copy_button, self.history_box, self.breakdown):
+        for widget in (self.copy_button, self.history_box, self.breakdown, self.compare_box):
             widget.set_visible(False)
 
     def on_device_selected(self, dropdown, _param):
@@ -755,7 +838,7 @@ class Window(Gtk.ApplicationWindow):
             return
         self.serial = serial
         self.generation += 1
-        self.target = self.latest = None
+        self.target = self.compare = self.latest = None
         self.history.clear()
         self.system_fetched = self.phone_fetched = 0
         self.reset_dump()
@@ -810,7 +893,7 @@ class Window(Gtk.ApplicationWindow):
         self.busy = True
         generation = self.generation
         wants = {self.pages.get_visible_child_name()}
-        args = (self.adb, self.serial, self.target, wants)
+        args = (self.adb, self.serial, self.target, wants, self.compare)
 
         def done(snapshot, error):
             self.busy = False
@@ -861,6 +944,7 @@ class Window(Gtk.ApplicationWindow):
             if self.order.get_selected() == PSS_ORDER or not self.pss_fetched:
                 self.refresh_pss()
         self.record_history(snapshot)
+        self.record_compare(snapshot)
         self.update_memory(snapshot)
         self.update_cpu(snapshot)
         self.refresh_dump()
@@ -951,20 +1035,22 @@ class Window(Gtk.ApplicationWindow):
         if not self.target:
             return
         clear(self.memory_box)
-        running = bool(snapshot.selected)
+        self.compare_box.set_visible(bool(self.compare))
+        processes = snapshot.selected + snapshot.compared
+        running = bool(processes)
         self.copy_button.set_visible(running)
         self.breakdown.set_visible(running)
         self.history_box.set_visible(bool(self.graph_names.get_n_items()))
         if not running:
             self.memory_box.append(label(f"{self.target.name} is not running."))
             return
-        header = ["Process"] + [(f"{p.short_name}\npid {p.pid}", p.name) for p in snapshot.selected]
-        report = ["\t".join(["kB"] + [f"{p.name} ({p.pid})" for p in snapshot.selected])]
+        header = ["Process"] + [(f"{p.short_name}\npid {p.pid}", p.name) for p in processes]
+        report = ["\t".join(["kB"] + [f"{p.name} ({p.pid})" for p in processes])]
 
         def build(definitions):
             rows = []
             for title, tip, value in definitions:
-                values = [value(snapshot.memory.get(p.pid), p) for p in snapshot.selected]
+                values = [value(snapshot.memory.get(p.pid), p) for p in processes]
                 rows.append([(title, tip), *map(size_cell, values)])
                 report.append("\t".join([title] + [MISSING if v is None else str(v)
                                                     for v in values]))

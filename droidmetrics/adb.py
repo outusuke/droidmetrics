@@ -253,6 +253,7 @@ class Snapshot:
     processes: list | None = None
     swap_by_pid: dict = field(default_factory=dict)
     selected: list = field(default_factory=list)
+    compared: list = field(default_factory=list)
     memory: dict = field(default_factory=dict)  # pid -> ProcessMemory
     cpu: object = None
     battery: object = None
@@ -273,7 +274,7 @@ def choose_serial(devices, preferred):
     return chosen[0].serial if chosen else None
 
 
-def collect(adb, serial, target, wants):
+def collect(adb, serial, target, wants, compare=None):
     """A failing section is recorded and the others still run."""
     snapshot = Snapshot()
 
@@ -301,7 +302,10 @@ def collect(adb, serial, target, wants):
             pass  # unreadable swap just leaves the RSS + swap sort on plain RSS
         if target and snapshot.processes is not None:
             snapshot.selected = target.matches(snapshot.processes)
-            for process in snapshot.selected:
+            if compare:
+                snapshot.compared = [p for p in compare.matches(snapshot.processes)
+                                     if p not in snapshot.selected]
+            for process in snapshot.selected + snapshot.compared:
                 memory = attempt(f"meminfo {process.pid}", adb.meminfo, serial, process)
                 if memory:
                     snapshot.memory[process.pid] = memory
