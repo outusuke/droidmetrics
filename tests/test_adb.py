@@ -77,11 +77,35 @@ def test_procstats_is_scoped_to_one_package():
     assert stats[0].name == "app.morphe.android.apps.youtube.music"
 
 
-def test_procstats_report_includes_system_memory():
-    adb = FakeAdb()
-    stats, system = adb.procstats_report("SER", "dev.hacore.android", 12)
-    assert stats and system == {}
-    assert adb.commands == ["dumpsys procstats --hours 12 dev.hacore.android"]
+class PhoneAdb(FakeAdb):
+    def __init__(self, empty=("android",)):
+        super().__init__()
+        self.empty = empty
+
+    def run(self, *args, timeout=20):
+        command = args[-1]
+        if command.startswith("dumpsys procstats"):
+            self.commands.append(command)
+            if command.split()[-1] in self.empty:
+                return ""
+            return (SAMPLES / "procstats_system.txt").read_text()
+        return super().run(*args, timeout=timeout)
+
+
+def test_phone_memory_asks_for_the_android_package():
+    adb = PhoneAdb(empty=())
+    memory = adb.phone_memory("SER", 12, "dev.hacore.android")
+    assert adb.commands == ["dumpsys procstats --hours 12 android"]
+    assert "Kernel" in memory
+
+
+def test_phone_memory_falls_back_to_the_selected_app():
+    adb = PhoneAdb()
+    memory = adb.phone_memory("SER", 6, "dev.hacore.android")
+    assert adb.commands == ["dumpsys procstats --hours 6 android",
+                            "dumpsys procstats --hours 6 dev.hacore.android"]
+    assert "Kernel" in memory
+    assert PhoneAdb(empty=("android",)).phone_memory("SER", 6) == {}
 
 
 def test_procstats_is_not_part_of_a_refresh():

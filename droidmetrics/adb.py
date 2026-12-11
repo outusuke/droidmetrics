@@ -116,12 +116,19 @@ class Adb:
         return parsers.parse_exit_info(
             self.shell(serial, "dumpsys", "activity", "exit-info", package))
 
-    def procstats_report(self, serial, package, hours):
-        text = self.shell(serial, "dumpsys", "procstats", "--hours", hours, package, timeout=60)
-        return parsers.parse_procstats(text), parsers.parse_procstats_system(text)
-
     def procstats(self, serial, package, hours):
-        return self.procstats_report(serial, package, hours)[0]
+        return parsers.parse_procstats(
+            self.shell(serial, "dumpsys", "procstats", "--hours", hours, package, timeout=60))
+
+    def phone_memory(self, serial, hours, fallback_package=None):
+        # The system section prints for any package; "android" keeps the dump small.
+        for package in ("android", fallback_package):
+            if package:
+                found = parsers.parse_procstats_system(self.shell(
+                    serial, "dumpsys", "procstats", "--hours", hours, package, timeout=60))
+                if found:
+                    return found
+        return {}
 
     def pair(self, address, code):
         return self.run("pair", address, code, timeout=30).strip()

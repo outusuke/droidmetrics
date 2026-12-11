@@ -27,6 +27,8 @@ VIEWS = (None, 6, 12, 24)  # hours of procstats history; None is the live graph
 WINDOW_HOURS = (3, 6, 12, 24)
 DUMP_MIN_SECONDS = 120
 PSS_ORDER, SWAP_ORDER, NAME_ORDER = 1, 2, 3
+PHONE_HOURS = (6, 12, 24)
+PHONE_MIN_SECONDS = 120
 
 DEVICE_HELP = {
     "unauthorized": ("Device is unauthorized",
@@ -275,6 +277,8 @@ class Window(Gtk.ApplicationWindow):
         self.report = ""
         self.generation = 0
         self.system_fetched = 0
+        self.phone_fetched = 0
+        self.phone_busy = False
         self.pss_fetched = 0
         self.pss_by_pid = {}
         self.swap_by_pid = {}
@@ -283,7 +287,6 @@ class Window(Gtk.ApplicationWindow):
         self.dump_busy = False
         self.dump = None  # (read at, {window hours: {process name: ProcStat}})
         self.dump_message = ""
-        self.dump_system = None
         self.timer = None
         self.latest = None
 
@@ -420,9 +423,6 @@ class Window(Gtk.ApplicationWindow):
                                 "MB")
         self.dump_graph.set_visible(False)
         self.history_box.append(self.dump_graph)
-        self.phone_box = vbox(6)
-        self.phone_box.set_visible(False)
-        self.history_box.append(self.phone_box)
         box.append(self.history_box)
 
         self.breakdown = Gtk.Expander(label="Breakdown (private dirty, App Summary)")
@@ -456,6 +456,20 @@ class Window(Gtk.ApplicationWindow):
             columns.append(section)
             contents.append(content)
         self.system_box, self.battery_box, self.thermal_box = contents
+
+        section = vbox()
+        section.set_valign(Gtk.Align.START)
+        section.append(label("Memory history", css="title-3"))
+        picker = Gtk.Box(spacing=8)
+        picker.append(label("Whole phone, last"))
+        self.phone_hours = Gtk.DropDown.new_from_strings([f"{h} hours" for h in PHONE_HOURS])
+        self.phone_hours.set_selected(1)
+        self.phone_hours.connect("notify::selected", self.on_phone_hours_changed)
+        picker.append(self.phone_hours)
+        section.append(picker)
+        self.phone_box = vbox()
+        section.append(self.phone_box)
+        columns.append(section)
 
     def row_visible(self, row):
         query = self.search.get_text().strip().lower()
@@ -587,8 +601,8 @@ class Window(Gtk.ApplicationWindow):
         self.refresh()
 
     def reset_views(self):
-        for box in (self.memory_box, self.system_box, self.cpu_box, self.battery_box,
-                    self.thermal_box, self.state_box):
+        for box in (self.memory_box, self.system_box, self.phone_box, self.cpu_box,
+                    self.battery_box, self.thermal_box, self.state_box):
             clear(box)
         self.memory_box.append(label("Click an app in the list to see its memory.",
                                      css="title-4"))
@@ -610,7 +624,7 @@ class Window(Gtk.ApplicationWindow):
         self.generation += 1
         self.target = self.latest = None
         self.history.clear()
-        self.system_fetched = 0
+        self.system_fetched = self.phone_fetched = 0
         self.reset_dump()
         self.reset_views()
         self.group_rank.clear()
@@ -624,6 +638,7 @@ class Window(Gtk.ApplicationWindow):
     def on_page_changed(self):
         if self.pages.get_visible_child_name() == "device":
             self.refresh_system()
+            self.refresh_phone()
         self.refresh()
 
     def on_refresh_now(self, *_):
@@ -725,6 +740,7 @@ class Window(Gtk.ApplicationWindow):
                 self.update_battery(snapshot.battery)
                 self.update_thermal(snapshot.thermal)
             self.refresh_system()
+            self.refresh_phone()
 
     def update_devices(self, snapshot):
         labels = [d.label for d in snapshot.devices]
@@ -836,7 +852,6 @@ class Window(Gtk.ApplicationWindow):
     def reset_dump(self):
         self.dump_fetched = 0
         self.dump = None
-        self.dump_system = None
         self.dump_message = ""
 
     def on_view_changed(self, *_):
@@ -856,7 +871,7 @@ class Window(Gtk.ApplicationWindow):
         windows = [w for w in WINDOW_HOURS if w <= hours]
 
         def work():
-            return {w: self.adb.procstats_report(serial, package, w) for w in windows}
+            return {w: self.adb.procstats(serial, package, w) for w in windows}
 
         def done(result, error):
             self.dump_busy = False
@@ -869,28 +884,14 @@ class Window(Gtk.ApplicationWindow):
                 self.dump = (time.monotonic(), {
                     w: {s.name: s for s in stats
                         if s.name == package or s.name.startswith(f"{package}:")}
-                    for w, (stats, _system) in result.items()})
-                self.dump_system = result[hours][1] if hours in result else None
+                    for w, stats in result.items()})
                 self.dump_message = ""
             self.update_graphs()
 
         self.run_async(work, done)
 
-    def show_phone_totals(self, hours):
-        clear(self.phone_box)
-        system = self.dump_system if hours and self.dump else None
-        self.phone_box.set_visible(bool(system))
-        if not system:
-            return
-        self.phone_box.append(label(f"Whole phone, last {hours} hours (Android procstats)",
-                                    css="heading"))
-        rows = [[name, *(size_cell(kb) for kb in system[name])]
-                for name in parsers.SYSTEM_FIELDS if name in system]
-        self.phone_box.append(table(rows, ["", "Minimum", "Average", "Maximum"]))
-
     def show_dump(self, key):
         hours = self.view_hours() if self.selected_package() else None
-        self.show_phone_totals(hours)
         self.memory_graph.set_visible(hours is None)
         self.dump_graph.set_visible(hours is not None)
         if hours is None:
@@ -965,6 +966,48 @@ class Window(Gtk.ApplicationWindow):
                 self.show_system(totals)
 
         self.run_async(lambda: self.adb.system_meminfo(serial), done)
+
+    def phone_window(self):
+        return PHONE_HOURS[self.phone_hours.get_selected()]
+
+    def on_phone_hours_changed(self, *_):
+        self.phone_fetched = 0
+        clear(self.phone_box)
+        self.refresh_phone()
+
+    def refresh_phone(self):
+        if self.phone_busy or not self.serial or (
+                time.monotonic() - self.phone_fetched < PHONE_MIN_SECONDS):
+            return
+        self.phone_busy = True
+        serial, hours = self.serial, self.phone_window()
+        package = self.selected_package()
+        if not self.phone_box.get_first_child():
+            self.phone_box.append(label("Reading… this can take several seconds."))
+
+        def done(memory, error):
+            self.phone_busy = False
+            if serial != self.serial or hours != self.phone_window():
+                return
+            self.phone_fetched = time.monotonic()
+            clear(self.phone_box)
+            if error:
+                self.phone_box.append(label(f"History unavailable: {error}", wrap=True))
+            else:
+                self.show_phone(memory)
+
+        self.run_async(lambda: self.adb.phone_memory(serial, hours, package), done)
+
+    def show_phone(self, memory):
+        if not memory:
+            self.phone_box.append(label("Android has no history for this period.", wrap=True))
+            return
+        self.phone_box.append(label(
+            f"Read at {time.strftime('%H:%M:%S')} from Android's procstats. Refreshed at most "
+            f"every {PHONE_MIN_SECONDS} s.", css="dim-label", wrap=True))
+        rows = [[name, *(size_cell(kb) for kb in memory[name])]
+                for name in parsers.SYSTEM_FIELDS if name in memory]
+        self.phone_box.append(table(rows, ["", "Minimum", "Average", "Maximum"]))
 
     def show_system(self, s):
         self.system_box.append(label(

@@ -77,8 +77,8 @@ processes missing from it count as zero.
 RSS. It is approximate (shared pages count in full) but needs no slow dump and updates on every
 refresh.
 
-In the hours views the Memory page also shows whole-phone Cached, Free, Kernel and Native memory
-(minimum, average, maximum) from the same `procstats` read, with no extra command.
+The Device page's "Memory history" shows whole-phone Cached, Free, Kernel and Native memory
+(minimum, average, maximum) for the last 6, 12 or 24 hours, from `dumpsys procstats`.
 
 Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
 all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
@@ -98,6 +98,7 @@ The Device page also needs the unscoped `dumpsys meminfo`, the only source of de
 It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats is
 never called. `dumpsys procstats --hours N <package>` for N = 3, 6, 12 and 24 (up to the chosen
 view) runs only while the Memory page shows an app in an hours view, at most every two minutes.
+The Device page's memory history runs `dumpsys procstats --hours N android` the same way.
 
 ## Tests
 
