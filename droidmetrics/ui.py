@@ -369,6 +369,7 @@ class Window(Gtk.ApplicationWindow):
         self.scope.connect("notify::selected", lambda *_: self.process_list.invalidate_filter())
         self.order = Gtk.DropDown.new_from_strings(
             ["Sort: memory", "Sort: PSS + swap", "Sort: RSS + swap", "Sort: name"])
+        self.order.set_selected(SWAP_ORDER)
         self.order.connect("notify::selected", lambda *_: self.on_order_changed())
         controls.append(self.scope)
         controls.append(self.order)

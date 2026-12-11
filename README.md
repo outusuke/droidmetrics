@@ -73,8 +73,9 @@ pages. The Device page covers system RAM, battery and thermal.
 SwapPss), read at most every 30 seconds. Until it arrives the order stays RSS-based, and
 processes missing from it count as zero.
 
-"Sort: RSS + swap" adds each process's `VmSwap` from `/proc/<pid>/status` to its `ps` RSS. It is
-approximate (shared pages count in full) but needs no slow dump and updates on every refresh.
+"Sort: RSS + swap", the default, adds each process's `VmSwap` from `/proc/<pid>/status` to its `ps`
+RSS. It is approximate (shared pages count in full) but needs no slow dump and updates on every
+refresh.
 
 Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
 all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
