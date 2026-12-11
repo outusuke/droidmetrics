@@ -189,11 +189,12 @@ def list_entries(processes):
     """One row per app or native process; apps with several processes also get child rows."""
     groups = {}
     for process in processes:
-        groups.setdefault(process.package or f"pid {process.pid}", []).append(process)
+        key = process.package or process.owner or f"pid {process.pid}"
+        groups.setdefault(key, []).append(process)
     entries = []
     for group, members in groups.items():
         first = members[0]
-        package = first.package
+        package = first.package or first.owner
         name = package or _native_title(first)
         total = sum(p.rss for p in members)
         text = " ".join([name, *(p.cmdline for p in members)]).lower()
@@ -212,7 +213,10 @@ def list_entries(processes):
                              total, False))
         if len(members) > 1:
             for process in members:
-                suffix = process.name[len(package):] or "main process"
+                if process.package:
+                    suffix = process.name[len(package):] or "main process"
+                else:
+                    suffix = _native_title(process)
                 target = Target(process.name, pid=process.pid, cmdline=process.cmdline)
                 entries.append(entry(f"pid {process.pid}", target, suffix,
                                      f"pid {process.pid}", process.rss, True))

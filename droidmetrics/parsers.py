@@ -70,6 +70,7 @@ class Process:
     name: str
     cmdline: str
     from_zygote: bool = False
+    owner: str | None = None  # app a native process runs as, e.g. python3 under com.termux
 
     @property
     def package(self):
@@ -84,25 +85,33 @@ class Process:
         return self.name[len(self.package):] or "main process"
 
 
-PS_COLUMNS = "PID,PPID,RSS,ARGS"
+PS_COLUMNS = "PID,PPID,UID,RSS,ARGS"
 
 
 def parse_ps(text):
     rows = []
     for line in text.splitlines():
-        match = re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$", line)
+        match = re.match(r"\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S.*?)\s*$", line)
         if match:
-            rows.append((int(match[1]), int(match[2]), int(match[3]), match[4]))
-    zygotes = {pid for pid, _, _, cmdline in rows
+            rows.append((int(match[1]), int(match[2]), int(match[3]), int(match[4]), match[5]))
+    zygotes = {pid for pid, _, _, _, cmdline in rows
                if re.match(r"\S*(zygote(64)?|usap(32|64))$", cmdline.split()[0])}
-    processes = []
-    for pid, parent, rss, cmdline in rows:
+    processes, uids = [], {}
+    for pid, parent, uid, rss, cmdline in rows:
         # Kernel threads, and our own ps, which would otherwise be a "new" process every refresh.
         if rss == 0 or cmdline.startswith("[") or cmdline.endswith(PS_COLUMNS):
             continue
         name = cmdline.split()[0].rsplit("/", 1)[-1]
-        processes.append(Process(pid, rss, name, cmdline, parent in zygotes))
-    return processes
+        process = Process(pid, rss, name, cmdline, parent in zygotes)
+        processes.append((uid, process))
+        if process.package:
+            uids.setdefault(uid, set()).add(process.package)
+    # Below 10000 are system uids that many packages share.
+    for uid, process in processes:
+        owners = uids.get(uid, ())
+        if not process.package and uid >= 10000 and len(owners) == 1:
+            process.owner = next(iter(owners))
+    return [process for _, process in processes]
 
 
 @dataclass
