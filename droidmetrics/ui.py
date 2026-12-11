@@ -457,6 +457,14 @@ class Window(Gtk.ApplicationWindow):
 
     def add_memory_page(self):
         box = self.add_page("memory", "Memory")
+        self.combine_switch = Gtk.Box(halign=Gtk.Align.START)
+        self.combine_switch.add_css_class("linked")
+        separate = Gtk.ToggleButton(label="Per process", active=True)
+        self.combine = Gtk.ToggleButton(label="Combined", group=separate)
+        self.combine.connect("toggled", lambda *_: self.latest and self.update_memory(self.latest))
+        self.combine_switch.append(separate)
+        self.combine_switch.append(self.combine)
+        box.append(self.combine_switch)
         self.memory_box = vbox()
         box.append(self.memory_box)
 
@@ -823,7 +831,8 @@ class Window(Gtk.ApplicationWindow):
         self.memory_box.append(label("Click an app in the list to see its memory.",
                                      css="title-4"))
         self.heading.set_label("No app selected")
-        for widget in (self.copy_button, self.history_box, self.breakdown, self.compare_box):
+        for widget in (self.copy_button, self.history_box, self.breakdown, self.compare_box,
+                       self.combine_switch):
             widget.set_visible(False)
 
     def on_device_selected(self, dropdown, _param):
@@ -1038,19 +1047,33 @@ class Window(Gtk.ApplicationWindow):
         self.compare_box.set_visible(bool(self.compare))
         processes = snapshot.selected + snapshot.compared
         running = bool(processes)
+        self.combine_switch.set_visible(len(processes) > 1)
         self.copy_button.set_visible(running)
         self.breakdown.set_visible(running)
         self.history_box.set_visible(bool(self.graph_names.get_n_items()))
         if not running:
             self.memory_box.append(label(f"{self.target.name} is not running."))
             return
-        header = ["Process"] + [(f"{p.short_name}\npid {p.pid}", p.name) for p in processes]
-        report = ["\t".join(["kB"] + [f"{p.name} ({p.pid})" for p in processes])]
+        if self.combine.get_active():
+            sides = [(self.target_title, snapshot.selected),
+                     (self.compare_title, snapshot.compared)]
+            columns = [(f"{title}\n{len(group)} processes" if len(group) > 1 else title,
+                        "Summed, so RSS counts shared pages once per process", group, title)
+                       for title, group in sides if group]
+        else:
+            columns = [(f"{p.short_name}\npid {p.pid}", p.name, [p], f"{p.name} ({p.pid})")
+                       for p in processes]
+        header = ["Process"] + [(name, tip) for name, tip, _, _ in columns]
+        report = ["\t".join(["kB"] + [name for _, _, _, name in columns])]
+
+        def total(value, group):
+            values = [value(snapshot.memory.get(p.pid), p) for p in group]
+            return None if None in values else sum(values)
 
         def build(definitions):
             rows = []
             for title, tip, value in definitions:
-                values = [value(snapshot.memory.get(p.pid), p) for p in processes]
+                values = [total(value, group) for _, _, group, _ in columns]
                 rows.append([(title, tip), *map(size_cell, values)])
                 report.append("\t".join([title] + [MISSING if v is None else str(v)
                                                     for v in values]))
