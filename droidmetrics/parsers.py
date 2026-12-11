@@ -574,3 +574,26 @@ def parse_procstats(text):
             stats.append(ProcStat(pending[0], _float(match[1]), pss, uss, rss, int(match[3])))
         pending = None
     return stats
+
+
+SYSTEM_FIELDS = ("Cached", "Free", "Kernel", "Native")
+
+
+def _procstats_kb(text):
+    match = _SIZE.search(text)
+    return round(float(match[1]) * _SIZE_KB[match[2]]) if match else None
+
+
+def parse_procstats_system(text):
+    """Whole-phone (min, average, max) in kB, merged over screen and memory-pressure states."""
+    section = _find(r"^System memory usage:\n((?:[ \t]+\S.*\n?)*)", text) or ""
+    spans = {}
+    for row in section.splitlines():
+        match = re.match(r"\s+(\w+): (.*) min, .* avg, (.*) max\s*$", row)
+        if match and match[1] in SYSTEM_FIELDS:
+            low, high = _procstats_kb(match[2]), _procstats_kb(match[3])
+            old = spans.get(match[1], (low, high))
+            spans[match[1]] = (min(old[0], low), max(old[1], high))
+    averages = {m[1]: _procstats_kb(m[2]) for m in re.finditer(
+        r"^\s+(Cached|Free|Kernel|Native)\s+: (\S+) \(", text, re.M)}
+    return {name: (low, averages.get(name), high) for name, (low, high) in spans.items()}

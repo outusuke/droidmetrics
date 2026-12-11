@@ -1,0 +1,57 @@
+AGGREGATED OVER LAST 12 HOURS:
+          Start time: 2026-12-10 09:00:58
+        Total uptime: +7h12m22s462ms
+  Total elapsed time: +12h49m1s712ms (partial) libart.so
+     Aggregated over: 4
+
+System memory usage:
+  SOff/Norm: 30 samples:
+    Cached: 347MB min, 559MB avg, 0.94GB max
+    Free: 43MB min, 59MB avg, 128MB max
+    ZRam: 340MB min, 455MB avg, 573MB max
+    Kernel: 475MB min, 484MB avg, 508MB max
+    Native: 603MB min, 667MB avg, 715MB max
+        Mod: 11 samples:
+    Cached: 367MB min, 625MB avg, 1.1GB max
+    Free: 36MB min, 46MB avg, 63MB max
+    ZRam: 368MB min, 496MB avg, 647MB max
+    Kernel: 473MB min, 489MB avg, 514MB max
+    Native: 543MB min, 620MB avg, 661MB max
+   SOn/Norm: 19 samples:
+    Cached: 310MB min, 556MB avg, 1.1GB max
+    Free: 31MB min, 52MB avg, 106MB max
+    ZRam: 330MB min, 482MB avg, 743MB max
+    Kernel: 475MB min, 489MB avg, 525MB max
+    Native: 562MB min, 625MB avg, 724MB max
+        Mod: 9 samples:
+    Cached: 313MB min, 520MB avg, 806MB max
+    Free: 39MB min, 54MB avg, 110MB max
+    ZRam: 377MB min, 483MB avg, 624MB max
+    Kernel: 465MB min, 487MB avg, 510MB max
+    Native: 566MB min, 638MB avg, 715MB max
+        Low: 1 samples:
+    Cached: 701MB min, 701MB avg, 701MB max
+    Free: 47MB min, 47MB avg, 47MB max
+    ZRam: 312MB min, 312MB avg, 312MB max
+    Kernel: 493MB min, 493MB avg, 493MB max
+    Native: 644MB min, 644MB avg, 644MB max
+
+Memory usage:
+  Kernel : 485MB (349 samples)
+  Native : 653MB (349 samples)
+  Persist: 611MB (8383 samples)
+  Top: 87MB (3050 samples)
+  BTop: 40MB (4536 samples)
+  Fgs: 432MB (6253 samples)
+  BFgs: 637MB (6797 samples)
+  ImpFg: 93MB (5130 samples)
+  ImpBg: 90MB (5835 samples)
+  Service: 79MB (9811 samples)
+  Receivr: 1.1MB (5619 samples)
+  LastAct: 81MB (9842 samples)
+  Cached: 544MB (13864 samples)
+  Cached : 558MB (349 samples)
+  Free   : 57MB (349 samples)
+  Z-Ram  : 464MB (349 samples)
+  TOTAL  : 4.8GB
+  ServRst: 1.3MB (4600 samples)

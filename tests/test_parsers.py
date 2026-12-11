@@ -170,6 +170,15 @@ def test_procstats_single_values_and_missing_rss():
     assert p.parse_procstats("  * a.b / u0a1 / v1:\n") == []
 
 
+def test_procstats_system_memory():
+    system = p.parse_procstats_system(sample("procstats_system.txt"))
+    assert sorted(system) == ["Cached", "Free", "Kernel", "Native"]
+    assert system["Cached"] == (310 * 1024, 558 * 1024, round(1.1 * 1024 * 1024))
+    assert system["Free"] == (31 * 1024, 57 * 1024, 128 * 1024)
+    assert system["Kernel"][1:] == (485 * 1024, 525 * 1024)
+    assert p.parse_procstats_system("") == {}
+
+
 def test_exit_reason_labels():
     assert p.exit_reason_label("LOW_MEMORY") == "Low memory"
     assert p.exit_reason_label("CRASH_NATIVE") == "Native crash"

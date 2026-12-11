@@ -77,6 +77,13 @@ def test_procstats_is_scoped_to_one_package():
     assert stats[0].name == "app.morphe.android.apps.youtube.music"
 
 
+def test_procstats_report_includes_system_memory():
+    adb = FakeAdb()
+    stats, system = adb.procstats_report("SER", "dev.hacore.android", 12)
+    assert stats and system == {}
+    assert adb.commands == ["dumpsys procstats --hours 12 dev.hacore.android"]
+
+
 def test_procstats_is_not_part_of_a_refresh():
     adb = FakeAdb()
     collect(adb, None, Target("dev.hacore.android", whole_package=True), {"memory", "state"})

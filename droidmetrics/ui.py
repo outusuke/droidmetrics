@@ -283,6 +283,7 @@ class Window(Gtk.ApplicationWindow):
         self.dump_busy = False
         self.dump = None  # (read at, {window hours: {process name: ProcStat}})
         self.dump_message = ""
+        self.dump_system = None
         self.timer = None
         self.latest = None
 
@@ -419,6 +420,9 @@ class Window(Gtk.ApplicationWindow):
                                 "MB")
         self.dump_graph.set_visible(False)
         self.history_box.append(self.dump_graph)
+        self.phone_box = vbox(6)
+        self.phone_box.set_visible(False)
+        self.history_box.append(self.phone_box)
         box.append(self.history_box)
 
         self.breakdown = Gtk.Expander(label="Breakdown (private dirty, App Summary)")
@@ -832,6 +836,7 @@ class Window(Gtk.ApplicationWindow):
     def reset_dump(self):
         self.dump_fetched = 0
         self.dump = None
+        self.dump_system = None
         self.dump_message = ""
 
     def on_view_changed(self, *_):
@@ -851,7 +856,7 @@ class Window(Gtk.ApplicationWindow):
         windows = [w for w in WINDOW_HOURS if w <= hours]
 
         def work():
-            return {w: self.adb.procstats(serial, package, w) for w in windows}
+            return {w: self.adb.procstats_report(serial, package, w) for w in windows}
 
         def done(result, error):
             self.dump_busy = False
@@ -864,14 +869,28 @@ class Window(Gtk.ApplicationWindow):
                 self.dump = (time.monotonic(), {
                     w: {s.name: s for s in stats
                         if s.name == package or s.name.startswith(f"{package}:")}
-                    for w, stats in result.items()})
+                    for w, (stats, _system) in result.items()})
+                self.dump_system = result[hours][1] if hours in result else None
                 self.dump_message = ""
             self.update_graphs()
 
         self.run_async(work, done)
 
+    def show_phone_totals(self, hours):
+        clear(self.phone_box)
+        system = self.dump_system if hours and self.dump else None
+        self.phone_box.set_visible(bool(system))
+        if not system:
+            return
+        self.phone_box.append(label(f"Whole phone, last {hours} hours (Android procstats)",
+                                    css="heading"))
+        rows = [[name, *(size_cell(kb) for kb in system[name])]
+                for name in parsers.SYSTEM_FIELDS if name in system]
+        self.phone_box.append(table(rows, ["", "Minimum", "Average", "Maximum"]))
+
     def show_dump(self, key):
         hours = self.view_hours() if self.selected_package() else None
+        self.show_phone_totals(hours)
         self.memory_graph.set_visible(hours is None)
         self.dump_graph.set_visible(hours is not None)
         if hours is None:

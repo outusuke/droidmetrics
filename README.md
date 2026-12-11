@@ -77,6 +77,9 @@ processes missing from it count as zero.
 RSS. It is approximate (shared pages count in full) but needs no slow dump and updates on every
 refresh.
 
+In the hours views the Memory page also shows whole-phone Cached, Free, Kernel and Native memory
+(minimum, average, maximum) from the same `procstats` read, with no extra command.
+
 Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
 all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
 move while you are clicking.

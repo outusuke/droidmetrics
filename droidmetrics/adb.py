@@ -116,9 +116,12 @@ class Adb:
         return parsers.parse_exit_info(
             self.shell(serial, "dumpsys", "activity", "exit-info", package))
 
+    def procstats_report(self, serial, package, hours):
+        text = self.shell(serial, "dumpsys", "procstats", "--hours", hours, package, timeout=60)
+        return parsers.parse_procstats(text), parsers.parse_procstats_system(text)
+
     def procstats(self, serial, package, hours):
-        return parsers.parse_procstats(
-            self.shell(serial, "dumpsys", "procstats", "--hours", hours, package, timeout=60))
+        return self.procstats_report(serial, package, hours)[0]
 
     def pair(self, address, code):
         return self.run("pair", address, code, timeout=30).strip()
