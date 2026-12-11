@@ -15,7 +15,7 @@ except (ValueError, ImportError):
     Adw = None
 
 from . import parsers  # noqa: E402
-from .adb import Adb, collect, list_entries  # noqa: E402
+from .adb import Adb, collect, group_totals, list_entries  # noqa: E402
 from .history import history_blocks  # noqa: E402
 from .ticks import time_ticks  # noqa: E402
 
@@ -1058,7 +1058,35 @@ class Window(Gtk.ApplicationWindow):
 
         self.memory_box.append(table(build(SUMMARY_ROWS), header))
         self.breakdown.set_child(table(build(BREAKDOWN_ROWS), header))
+        if self.target.whole_package:
+            report += self.show_group(snapshot)
         self.report = "\n".join(report) + "\n"
+
+    def show_group(self, snapshot):
+        totals = group_totals(snapshot.processes or [], self.target.name, self.swap_by_pid,
+                              self.pss_by_pid)
+        # Without native processes this would repeat the table above.
+        if totals.count <= len(snapshot.selected):
+            return []
+        self.refresh_pss()
+        pss_tip = (f"{totals.pss_missing} newer processes are not counted yet"
+                   if totals.pss_missing else None)
+        rows = [
+            [("Resident (RSS)", "Summed, so shared pages count more than once"),
+             size_cell(totals.rss)],
+            [("Swapped (VmSwap)", None), size_cell(totals.swap)],
+            [("Total (RSS + swapped)", None), size_cell(totals.rss + totals.swap)],
+            [("PSS total (includes swap)", "From the full dumpsys meminfo, read every 30 s"),
+             (short_size(totals.pss), pss_tip)],
+        ]
+        self.memory_box.append(label(f"Whole group ({totals.count} processes)", css="heading"))
+        self.memory_box.append(table(rows))
+        largest = [[(title, f"pid {pid}"), size_cell(size), size_cell(pss)]
+                   for title, pid, size, pss in totals.largest]
+        self.memory_box.append(table(largest, ["Largest processes", "RSS + swap", "PSS"]))
+        values = (totals.rss, totals.swap, totals.rss + totals.swap, totals.pss)
+        return ["", f"Whole group\t{totals.count} processes"] + [
+            f"{row[0][0]}\t{MISSING if v is None else v}" for row, v in zip(rows, values)]
 
     def selected_package(self):
         if not self.latest:

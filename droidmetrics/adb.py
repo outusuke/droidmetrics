@@ -247,6 +247,28 @@ def list_entries(processes):
 
 
 @dataclass
+class GroupTotals:
+    count: int
+    rss: int
+    swap: int
+    pss: int | None
+    pss_missing: int  # started after the last full meminfo, so not in pss
+    largest: list  # (title, pid, RSS + swap, PSS or None)
+
+
+def group_totals(processes, package, swap_by_pid, pss_by_pid, top=5):
+    members = [p for p in processes if package in (p.package, p.owner)]
+    swap = {p.pid: swap_by_pid.get(p.pid, 0) for p in members}
+    known = [pss_by_pid[p.pid] for p in members if p.pid in pss_by_pid]
+    largest = sorted(members, key=lambda p: -(p.rss + swap[p.pid]))[:top]
+    return GroupTotals(
+        len(members), sum(p.rss for p in members), sum(swap.values()),
+        sum(known) if pss_by_pid else None, len(members) - len(known) if pss_by_pid else 0,
+        [(p.short_name if p.package else _native_title(p), p.pid, p.rss + swap[p.pid],
+          pss_by_pid.get(p.pid)) for p in largest])
+
+
+@dataclass
 class Snapshot:
     devices: list = field(default_factory=list)
     serial: str | None = None
