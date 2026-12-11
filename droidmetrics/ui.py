@@ -124,9 +124,13 @@ def scrolled(child):
 
 
 class ProcessRow(Gtk.ListBoxRow):
-    def __init__(self, entry):
+    def __init__(self, entry, on_toggle):
         super().__init__()
         box = Gtk.Box(spacing=8, margin_start=6, margin_end=6, margin_top=3, margin_bottom=3)
+        self.arrow = Gtk.Button(icon_name="pan-end-symbolic", valign=Gtk.Align.CENTER)
+        self.arrow.add_css_class("flat")
+        self.arrow.connect("clicked", lambda *_: on_toggle(self.entry.group))
+        box.append(self.arrow)
         names = vbox(0)
         names.set_hexpand(True)
         self.title = label()
@@ -141,12 +145,19 @@ class ProcessRow(Gtk.ListBoxRow):
         self.set_child(box)
         self.update(entry)
 
+    def set_expanded(self, expanded):
+        self.arrow.set_icon_name("pan-down-symbolic" if expanded else "pan-end-symbolic")
+
     def update(self, entry, size=None, source="RSS from ps"):
         self.entry = entry
         self.title.set_label(entry.title)
         self.detail.set_label(entry.detail)
         self.size.set_label(short_size(entry.rss if size is None else size))
         self.get_child().set_margin_start(24 if entry.child else 6)
+        # Kept but invisible on other rows so titles stay aligned.
+        expandable = not entry.child and len(entry.pids) > 1
+        self.arrow.set_opacity(1 if expandable else 0)
+        self.arrow.set_can_target(expandable)
         summed = (" (summed, so shared pages count more than once)"
                   if "processes" in entry.detail else "")
         self.set_tooltip_text(f"{entry.target.cmdline or entry.title}\n{source}{summed}")
@@ -271,6 +282,7 @@ class Window(Gtk.ApplicationWindow):
         self.devices = []
         self.rows = {}
         self.group_rank = {}
+        self.expanded = set()
         self.target = None
         self.history = {}
         self.busy = self.system_busy = self.again = self.updating = False
@@ -475,13 +487,26 @@ class Window(Gtk.ApplicationWindow):
         query = self.search.get_text().strip().lower()
         if query:
             return row.entry.matches(query)
+        if row.entry.child and row.entry.group not in self.expanded:
+            return False
         return row.entry.is_app or self.scope.get_selected() == 1
 
+    def toggle_group(self, group):
+        self.expanded ^= {group}
+        for row in self.rows.values():
+            if row.entry.group == group and not row.entry.child:
+                row.set_expanded(group in self.expanded)
+        self.process_list.invalidate_filter()
+
     def compare_rows(self, first, second):
+        by_name = self.order.get_selected() == NAME_ORDER
+
         def key(row):
-            name, size = self.group_rank[row.entry.group]
-            leading = (name,) if self.order.get_selected() == NAME_ORDER else (-size, name)
-            return (*leading, row.entry.group, row.entry.child, row.entry.title)
+            entry = row.entry
+            name, size = self.group_rank[entry.group]
+            leading = (name,) if by_name else (-size, name)
+            own = 0 if by_name else -(self.shown_size(entry) or entry.rss)
+            return (*leading, entry.group, entry.child, own, entry.title)
 
         a, b = key(first), key(second)
         return (a > b) - (a < b)
@@ -572,7 +597,8 @@ class Window(Gtk.ApplicationWindow):
             if entry.key in self.rows:
                 self.show(self.rows[entry.key], entry)
             else:
-                self.rows[entry.key] = ProcessRow(entry)
+                self.rows[entry.key] = ProcessRow(entry, self.toggle_group)
+                self.rows[entry.key].set_expanded(entry.group in self.expanded)
                 self.show(self.rows[entry.key], entry)
                 self.process_list.append(self.rows[entry.key])
         self.process_list.invalidate_filter()
