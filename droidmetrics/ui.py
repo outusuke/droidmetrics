@@ -26,6 +26,7 @@ HISTORY_LENGTH = 600
 VIEWS = (None, 6, 12, 24)  # hours of procstats history; None is the live graph
 WINDOW_HOURS = (3, 6, 12, 24)
 DUMP_MIN_SECONDS = 120
+PSS_ORDER, NAME_ORDER = 1, 2
 
 DEVICE_HELP = {
     "unauthorized": ("Device is unauthorized",
@@ -274,6 +275,9 @@ class Window(Gtk.ApplicationWindow):
         self.report = ""
         self.generation = 0
         self.system_fetched = 0
+        self.pss_fetched = 0
+        self.pss_by_pid = {}
+        self.pss_busy = self.pss_resort = False
         self.dump_fetched = 0
         self.dump_busy = False
         self.dump = None  # (read at, {window hours: {process name: ProcStat}})
@@ -362,8 +366,9 @@ class Window(Gtk.ApplicationWindow):
         controls = Gtk.Box(spacing=6, homogeneous=True)
         self.scope = Gtk.DropDown.new_from_strings(["Apps", "All processes"])
         self.scope.connect("notify::selected", lambda *_: self.process_list.invalidate_filter())
-        self.order = Gtk.DropDown.new_from_strings(["Sort: memory", "Sort: name"])
-        self.order.connect("notify::selected", lambda *_: self.resort())
+        self.order = Gtk.DropDown.new_from_strings(
+            ["Sort: memory", "Sort: PSS + swap", "Sort: name"])
+        self.order.connect("notify::selected", lambda *_: self.on_order_changed())
         controls.append(self.scope)
         controls.append(self.order)
         sidebar.append(controls)
@@ -454,17 +459,53 @@ class Window(Gtk.ApplicationWindow):
 
     def compare_rows(self, first, second):
         def key(row):
-            name, rss = self.group_rank[row.entry.group]
-            leading = (-rss, name) if self.order.get_selected() == 0 else (name,)
+            name, size = self.group_rank[row.entry.group]
+            leading = (name,) if self.order.get_selected() == NAME_ORDER else (-size, name)
             return (*leading, row.entry.group, row.entry.child, row.entry.title)
 
         a, b = key(first), key(second)
         return (a > b) - (a < b)
 
+    def rank(self, entry):
+        if self.order.get_selected() == PSS_ORDER and self.pss_by_pid:
+            size = sum(self.pss_by_pid.get(pid, 0) for pid in entry.pids)
+        else:
+            size = entry.group_rss
+        return entry.group_name.lower(), size
+
     def resort(self):
         for row in self.rows.values():
-            self.group_rank[row.entry.group] = (row.entry.group_name.lower(), row.entry.group_rss)
+            self.group_rank[row.entry.group] = self.rank(row.entry)
         self.process_list.invalidate_sort()
+
+    def on_order_changed(self):
+        self.resort()
+        if self.order.get_selected() == PSS_ORDER:
+            self.refresh_pss(resort=True)
+
+    def refresh_pss(self, resort=False):
+        if self.pss_busy:
+            self.pss_resort = self.pss_resort or resort
+            return
+        if not self.serial or time.monotonic() - self.pss_fetched < SYSTEM_MIN_SECONDS:
+            return
+        self.pss_busy = True
+        self.pss_resort = resort
+        # Same slow unscoped dump as the Device page; its per-process PSS includes SwapPss.
+        serial = self.serial
+
+        def done(totals, error):
+            self.pss_busy = False
+            if serial != self.serial:
+                return
+            self.pss_fetched = time.monotonic()
+            if totals:
+                self.pss_by_pid = totals.pss_by_pid
+            if self.pss_resort:
+                self.pss_resort = False
+                self.resort()
+
+        self.run_async(lambda: self.adb.system_meminfo(serial), done)
 
     def update_process_list(self):
         snapshot = self.latest
@@ -473,7 +514,7 @@ class Window(Gtk.ApplicationWindow):
         for key in self.rows.keys() - {e.key for e in entries}:
             self.process_list.remove(self.rows.pop(key))
         for entry in entries:
-            self.group_rank.setdefault(entry.group, (entry.group_name.lower(), entry.group_rss))
+            self.group_rank.setdefault(entry.group, self.rank(entry))
             if entry.key in self.rows:
                 self.rows[entry.key].update(entry)
             else:
@@ -532,6 +573,8 @@ class Window(Gtk.ApplicationWindow):
         self.reset_dump()
         self.reset_views()
         self.group_rank.clear()
+        self.pss_by_pid = {}
+        self.pss_fetched = 0
         self.graph_names.splice(0, self.graph_names.get_n_items(), [])
         self.update_graphs()
         self.update_process_list()
@@ -542,8 +585,10 @@ class Window(Gtk.ApplicationWindow):
         self.refresh()
 
     def on_refresh_now(self, *_):
-        self.system_fetched = 0
+        self.system_fetched = self.pss_fetched = 0
         self.resort()
+        if self.order.get_selected() == PSS_ORDER:
+            self.refresh_pss(resort=True)
         self.refresh()
 
     def restart_timer(self):

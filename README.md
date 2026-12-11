@@ -69,6 +69,10 @@ The list on the left has one row per app, largest first; apps with several proce
 and `app:ha`) also show each one underneath. Click a row to see its Memory, CPU and Process state
 pages. The Device page covers system RAM, battery and thermal.
 
+"Sort: PSS + swap" ranks by the PSS in the unscoped `dumpsys meminfo` (the figure that includes
+SwapPss), read at most every 30 seconds. Until it arrives the order stays RSS-based, and
+processes missing from it count as zero.
+
 Native processes, such as `hass` inside Termux, are under "All processes". Searching always covers
 all of them. Their RSS-sorted position is fixed until you press the refresh button, so rows don't
 move while you are clicking.

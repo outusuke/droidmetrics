@@ -72,6 +72,12 @@ def test_system_meminfo():
     assert (s.zram_physical, s.zram_in_swap, s.swap_total) == (600000, 2100000, 4194300)
 
 
+def test_pss_by_process():
+    sizes = p.parse_system_meminfo(sample("meminfo_system.txt")).pss_by_pid
+    assert sizes == {20193: 320230, 1900: 101500, 31337: 48010}
+    assert p.parse_pss_by_process("") == {}
+
+
 def test_cpuinfo():
     info = p.parse_cpuinfo(sample("cpuinfo.txt"))
     assert info.load == (8.32, 7.9, 7.51)

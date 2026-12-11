@@ -3,6 +3,11 @@ Total RSS by process:
 
 Total PSS by process:
     320,230K: dev.hacore.android:ha (pid 20193)
+    101,500K: com.android.systemui (pid 1900 / activities)
+     48,010K: hass (pid 31337)
+
+Total PSS by OOM adjustment:
+    420,000K: Native
 
 Total RAM: 7,812,340K (status normal)
  Free RAM: 3,100,500K (  900,200K cached pss + 1,900,100K cached kernel +   300,200K free)

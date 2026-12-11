@@ -213,6 +213,17 @@ class SystemMemory:
     zram_in_swap: int | None = None
     swap_total: int | None = None
     status: str | None = None
+    pss_by_pid: dict = field(default_factory=dict)
+
+
+def parse_pss_by_process(text):
+    section = _find(r"^Total PSS by process:\n((?:[ \t]+\S.*\n?)*)", text) or ""
+    sizes = {}
+    for line in section.splitlines():
+        match = re.match(r"\s*([\d,]+)K: .*\(pid (\d+)", line)
+        if match:
+            sizes[int(match[2])] = _int(match[1])
+    return sizes
 
 
 def parse_system_meminfo(text):
@@ -235,6 +246,7 @@ def parse_system_meminfo(text):
         zram_physical=value(r"ZRAM:\s*N physical"),
         zram_in_swap=value(r"ZRAM:.*?N in swap"),
         swap_total=value(r"ZRAM:.*?N total swap"),
+        pss_by_pid=parse_pss_by_process(text),
     )
 
 
