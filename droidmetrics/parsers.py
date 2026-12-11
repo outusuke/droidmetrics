@@ -77,6 +77,12 @@ class Process:
         base = self.name.split(":")[0]
         return base if self.from_zygote and "." in base else None
 
+    @property
+    def short_name(self):
+        if not self.package:
+            return self.name
+        return self.name[len(self.package):] or "main process"
+
 
 PS_COLUMNS = "PID,PPID,RSS,ARGS"
 

@@ -809,7 +809,7 @@ class Window(Gtk.ApplicationWindow):
         if not running:
             self.memory_box.append(label(f"{self.target.name} is not running."))
             return
-        header = ["Process"] + [f"{p.name}\npid {p.pid}" for p in snapshot.selected]
+        header = ["Process"] + [(f"{p.short_name}\npid {p.pid}", p.name) for p in snapshot.selected]
         report = ["\t".join(["kB"] + [f"{p.name} ({p.pid})" for p in snapshot.selected])]
 
         def build(definitions):

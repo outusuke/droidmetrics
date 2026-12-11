@@ -179,6 +179,13 @@ def test_procstats_system_memory():
     assert p.parse_procstats_system("") == {}
 
 
+def test_short_process_names():
+    app = p.Process(1, 10, "dev.hacore.android:ha", "dev.hacore.android:ha", True)
+    main = p.Process(2, 10, "dev.hacore.android", "dev.hacore.android", True)
+    native = p.Process(3, 10, "python3", "python3 hass", False)
+    assert (app.short_name, main.short_name, native.short_name) == (":ha", "main process", "python3")
+
+
 def test_exit_reason_labels():
     assert p.exit_reason_label("LOW_MEMORY") == "Low memory"
     assert p.exit_reason_label("CRASH_NATIVE") == "Native crash"
