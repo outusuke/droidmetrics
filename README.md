@@ -55,8 +55,9 @@ Enable Developer options, then either:
 | PSS total | `dumpsys meminfo` | Yes (SwapPss) | Proportional |
 
 - Android Settings counts swapped memory and generally shows an average over time, so compare it
-  with PSS total. It will not match exactly, and vendors differ. The history graph can overlay
-  Android's own averages from `procstats` (pick "Average over"), which are closer to Settings.
+  with PSS total. It will not match exactly, and vendors differ. The Memory page's "View" menu can
+  show Android's own averages from `procstats` for the last 6, 12 or 24 hours, which are closer to
+  Settings.
 - The App Summary **System** row is PSS total minus private memory. It therefore contains SwapPss:
   in a dump with 320,230 kB PSS and 277,225 kB SwapPss, System is 277,942 kB, almost all of it the
   app's own swapped memory.
@@ -84,8 +85,8 @@ Per refresh: `devices -l`, `ps`, `dumpsys meminfo <pid>` for each selected proce
 
 The Device page also needs the unscoped `dumpsys meminfo`, the only source of device-wide totals.
 It is slow, so it runs only while that page is open, at most every 30 seconds. batterystats is
-never called. `dumpsys procstats --hours N <package>` runs only while the Memory page shows an
-app, also at most every 30 seconds.
+never called. `dumpsys procstats --hours N <package>` for N = 3, 6, 12 and 24 (up to the chosen
+view) runs only while the Memory page shows an app in an hours view, at most every two minutes.
 
 ## Tests
 

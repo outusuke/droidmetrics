@@ -16,13 +16,16 @@ except (ValueError, ImportError):
 
 from . import parsers  # noqa: E402
 from .adb import Adb, collect, list_entries  # noqa: E402
+from .history import history_blocks  # noqa: E402
 from .ticks import time_ticks  # noqa: E402
 
 MISSING = "—"
-BLUE, ORANGE = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0)
+BLUE, ORANGE, GREEN = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0), (0.15, 0.65, 0.35)
 SYSTEM_MIN_SECONDS = 30
 HISTORY_LENGTH = 600
-AVERAGE_HOURS = (3, 6, 12, 24)
+VIEWS = (None, 6, 12, 24)  # hours of procstats history; None is the live graph
+WINDOW_HOURS = (3, 6, 12, 24)
+DUMP_MIN_SECONDS = 120
 
 DEVICE_HELP = {
     "unauthorized": ("Device is unauthorized",
@@ -176,7 +179,7 @@ def table(rows, header=None):
 class Graph(Gtk.Box):
     def __init__(self, series, unit):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        self.series, self.unit, self.samples, self.reference = series, unit, [], None
+        self.series, self.unit, self.samples = series, unit, []
         legend = Gtk.Box(spacing=16)
         for name, color in series:
             legend.append(label(f'<span foreground="{hex_color(color)}">━━</span> {name}',
@@ -188,14 +191,9 @@ class Graph(Gtk.Box):
         self.append(self.note)
         self.append(self.area)
 
-    def set_reference(self, reference, text):
-        # reference is (low, average, high, color) drawn as a band with a dashed line.
-        self.reference = reference
-        marker = (f'<span foreground="{hex_color(reference[3])}">┅┅</span> '
-                  if reference else "")
-        self.note.set_markup(marker + GLib.markup_escape_text(text))
+    def set_note(self, text):
+        self.note.set_label(text)
         self.note.set_visible(bool(text))
-        self.area.queue_draw()
 
     def set_samples(self, samples):
         # (timestamp, one value per series); None leaves a gap.
@@ -206,8 +204,6 @@ class Graph(Gtk.Box):
         color = (area.get_color() if hasattr(area, "get_color")
                  else area.get_style_context().get_color())
         values = [v for sample in self.samples for v in sample[1:] if v is not None]
-        if self.reference:
-            values.append(self.reference[2])
         top = max(values, default=0) * 1.1 or 1
         left, right, upper, lower = 70, width - 8, 8, height - 20
         cr.set_font_size(11)
@@ -221,22 +217,6 @@ class Graph(Gtk.Box):
             cr.set_source_rgba(color.red, color.green, color.blue, 0.7)
             cr.move_to(2, y + 4)
             cr.show_text(f"{top * step / 4:,.0f} {self.unit}")
-        if self.reference:
-            low, average, high, rgb = self.reference
-
-            def level(value):
-                return lower - (lower - upper) * value / top
-
-            cr.set_source_rgba(*rgb, 0.12)
-            cr.rectangle(left, level(high), right - left, level(low) - level(high))
-            cr.fill()
-            cr.set_source_rgba(*rgb, 0.9)
-            cr.set_line_width(1.5)
-            cr.set_dash([6, 4])
-            cr.move_to(left, level(average))
-            cr.line_to(right, level(average))
-            cr.stroke()
-            cr.set_dash([])
         if not self.samples:
             return
         first, last = self.samples[0][0], self.samples[-1][0]
@@ -294,10 +274,10 @@ class Window(Gtk.ApplicationWindow):
         self.report = ""
         self.generation = 0
         self.system_fetched = 0
-        self.average_fetched = 0
-        self.average_busy = False
-        self.averages = None  # (hours, {process name: ProcStat})
-        self.average_message = ""
+        self.dump_fetched = 0
+        self.dump_busy = False
+        self.dump = None  # (read at, {window hours: {process name: ProcStat}})
+        self.dump_message = ""
         self.timer = None
         self.latest = None
 
@@ -417,16 +397,21 @@ class Window(Gtk.ApplicationWindow):
         self.graph_dropdown = Gtk.DropDown(model=self.graph_names)
         self.graph_dropdown.connect("notify::selected", lambda *_: self.update_graphs())
         row.append(self.graph_dropdown)
-        self.average_picker = Gtk.Box(spacing=8, margin_start=16)
-        self.average_picker.append(label("Average over", css="heading"))
-        self.average_hours = Gtk.DropDown.new_from_strings([f"{h} hours" for h in AVERAGE_HOURS])
-        self.average_hours.connect("notify::selected", self.on_average_hours)
-        self.average_picker.append(self.average_hours)
-        row.append(self.average_picker)
+        self.view_picker = Gtk.Box(spacing=8, margin_start=16)
+        self.view_picker.append(label("View", css="heading"))
+        self.view = Gtk.DropDown.new_from_strings(
+            ["Live"] + [f"Last {h} hours (Android)" for h in VIEWS[1:]])
+        self.view.connect("notify::selected", self.on_view_changed)
+        self.view_picker.append(self.view)
+        row.append(self.view_picker)
         self.history_box = vbox()
         self.history_box.append(row)
         self.memory_graph = Graph([("Resident (RSS)", BLUE), ("Swapped (SwapPss)", ORANGE)], "MB")
         self.history_box.append(self.memory_graph)
+        self.dump_graph = Graph([("Average RSS", BLUE), ("Average PSS (includes swap)", GREEN)],
+                                "MB")
+        self.dump_graph.set_visible(False)
+        self.history_box.append(self.dump_graph)
         box.append(self.history_box)
 
         self.breakdown = Gtk.Expander(label="Breakdown (private dirty, App Summary)")
@@ -512,7 +497,7 @@ class Window(Gtk.ApplicationWindow):
         self.generation += 1
         for box in (self.memory_box, self.state_box, self.cpu_box):
             clear(box)
-        self.reset_averages()
+        self.reset_dump()
         self.memory_box.append(label("Reading…"))
         self.heading.set_label(self.target.name if row.entry.is_app else row.entry.title)
         if self.pages.get_visible_child_name() == "device":
@@ -544,7 +529,7 @@ class Window(Gtk.ApplicationWindow):
         self.target = self.latest = None
         self.history.clear()
         self.system_fetched = 0
-        self.reset_averages()
+        self.reset_dump()
         self.reset_views()
         self.group_rank.clear()
         self.graph_names.splice(0, self.graph_names.get_n_items(), [])
@@ -639,7 +624,7 @@ class Window(Gtk.ApplicationWindow):
         self.record_history(snapshot)
         self.update_memory(snapshot)
         self.update_cpu(snapshot)
-        self.refresh_averages()
+        self.refresh_dump()
         # Only redraw a page whose data this refresh actually asked for.
         page = self.pages.get_visible_child_name()
         if page == "state" and page in wants:
@@ -719,7 +704,7 @@ class Window(Gtk.ApplicationWindow):
         series = self.history.get(key, []) if key else []
         self.memory_graph.set_samples([(s[0], s[2], s[3]) for s in series])
         self.cpu_graph.set_samples([(s[0], s[4]) for s in series])
-        self.show_average(key)
+        self.show_dump(key)
 
     def update_memory(self, snapshot):
         self.update_graphs()
@@ -754,67 +739,79 @@ class Window(Gtk.ApplicationWindow):
             return None
         return next((p.package for p in self.latest.selected if p.package), None)
 
-    def reset_averages(self):
-        self.average_fetched = 0
-        self.averages = None
-        self.average_message = ""
+    def view_hours(self):
+        return VIEWS[self.view.get_selected()]
 
-    def on_average_hours(self, *_):
-        self.reset_averages()
+    def reset_dump(self):
+        self.dump_fetched = 0
+        self.dump = None
+        self.dump_message = ""
+
+    def on_view_changed(self, *_):
+        self.reset_dump()
         self.update_graphs()
-        self.refresh_averages()
+        self.refresh_dump()
 
-    def refresh_averages(self):
+    def refresh_dump(self):
         package = self.selected_package()
-        self.average_picker.set_visible(package is not None)
-        if (package is None or self.pages.get_visible_child_name() != "memory"
-                or self.average_busy
-                or time.monotonic() - self.average_fetched < SYSTEM_MIN_SECONDS):
+        hours = self.view_hours()
+        self.view_picker.set_visible(package is not None)
+        if (package is None or hours is None or self.pages.get_visible_child_name() != "memory"
+                or self.dump_busy or time.monotonic() - self.dump_fetched < DUMP_MIN_SECONDS):
             return
-        self.average_busy = True
+        self.dump_busy = True
         generation, serial = self.generation, self.serial
-        hours = AVERAGE_HOURS[self.average_hours.get_selected()]
+        windows = [w for w in WINDOW_HOURS if w <= hours]
 
-        def done(stats, error):
-            self.average_busy = False
-            if generation != self.generation:
+        def work():
+            return {w: self.adb.procstats(serial, package, w) for w in windows}
+
+        def done(result, error):
+            self.dump_busy = False
+            if generation != self.generation or hours != self.view_hours():
                 return
-            if hours != AVERAGE_HOURS[self.average_hours.get_selected()]:
-                return
-            self.average_fetched = time.monotonic()
+            self.dump_fetched = time.monotonic()
             if error:
-                self.averages, self.average_message = None, f"Average unavailable: {error}"
+                self.dump, self.dump_message = None, f"History unavailable: {error}"
             else:
-                mine = {s.name: s for s in stats
+                self.dump = (time.monotonic(), {
+                    w: {s.name: s for s in stats
                         if s.name == package or s.name.startswith(f"{package}:")}
-                self.averages, self.average_message = (hours, mine), ""
+                    for w, stats in result.items()})
+                self.dump_message = ""
             self.update_graphs()
 
-        self.run_async(lambda: self.adb.procstats(serial, package, hours), done)
+        self.run_async(work, done)
 
-    def show_average(self, key):
-        graph = self.memory_graph
-        if not key or self.selected_package() is None:
-            graph.set_reference(None, "")
-        elif not self.averages:
-            graph.set_reference(None, self.average_message or "Reading the average…")
-        else:
-            hours, stats = self.averages
-            stat = stats.get(key.split(" (")[0])
-            if stat is None:
-                graph.set_reference(None, f"Android has no {hours} h average for this process.")
-                return
-            parts = []
-            if stat.rss:
-                parts.append(f"RSS {short_size(stat.rss[1])} "
-                             f"(range {short_size(stat.rss[0])} – {short_size(stat.rss[2])})")
-            if stat.pss:
-                parts.append(f"PSS {short_size(stat.pss[1])}")
-            if stat.running is not None:
-                parts.append(f"running {stat.running:g}% of the time")
-            reference = (None if not stat.rss
-                         else (*(v / 1000 for v in stat.rss), BLUE))
-            graph.set_reference(reference, f"{hours} h average: " + ", ".join(parts))
+    def show_dump(self, key):
+        hours = self.view_hours() if self.selected_package() else None
+        self.memory_graph.set_visible(hours is None)
+        self.dump_graph.set_visible(hours is not None)
+        if hours is None:
+            return
+        graph = self.dump_graph
+        graph.set_samples([])
+        if not self.dump:
+            graph.set_note(self.dump_message
+                           or "Reading Android's history… this can take several seconds.")
+            return
+        now, windows = self.dump
+        blocks = history_blocks(windows, key.split(" (")[0]) if key else []
+        if not any(b.rss is not None or b.pss is not None for b in blocks):
+            graph.set_note("Android has no history for this process.")
+            return
+        samples = []
+        for block in reversed(blocks):
+            start, end = now - block.end * 3600, now - block.start * 3600
+            if block.rss is None and block.pss is None:
+                samples.append((start, None, None))
+                continue
+            values = tuple(None if v is None else v / 1000 for v in (block.rss, block.pss))
+            samples += [(start, *values), (end, *values)]
+        samples.append((now, None, None))
+        graph.set_samples(samples)
+        graph.set_note(f"Averages Android kept for each block of a few hours, read at "
+                       f"{time.strftime('%H:%M:%S')}. Block edges are approximate.")
 
     def update_cpu(self, snapshot):
         clear(self.cpu_box)
