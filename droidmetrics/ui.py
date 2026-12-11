@@ -488,6 +488,10 @@ class Window(Gtk.ApplicationWindow):
             row.update(row.entry, self.shown_size(row.entry))
         self.process_list.invalidate_sort()
 
+    def update_sizes(self):
+        for row in self.rows.values():
+            row.update(row.entry, self.shown_size(row.entry))
+
     def on_order_changed(self):
         self.resort()
         if self.order.get_selected() == PSS_ORDER:
@@ -501,7 +505,6 @@ class Window(Gtk.ApplicationWindow):
             return
         self.pss_busy = True
         self.pss_resort = resort
-        # Same slow unscoped dump as the Device page; its per-process PSS includes SwapPss.
         serial = self.serial
 
         def done(totals, error):
@@ -514,6 +517,8 @@ class Window(Gtk.ApplicationWindow):
             if self.pss_resort:
                 self.pss_resort = False
                 self.resort()
+            else:
+                self.update_sizes()
 
         self.run_async(lambda: self.adb.system_meminfo(serial), done)
 
@@ -677,6 +682,9 @@ class Window(Gtk.ApplicationWindow):
         self.footer.set_label(errors or f"Updated {time.strftime('%H:%M:%S')}")
         if snapshot.processes is not None:
             self.update_process_list()
+            # Read once up front so choosing the PSS sort doesn't wait on the slow dump.
+            if self.order.get_selected() == PSS_ORDER or not self.pss_fetched:
+                self.refresh_pss()
         self.record_history(snapshot)
         self.update_memory(snapshot)
         self.update_cpu(snapshot)
