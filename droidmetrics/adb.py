@@ -226,6 +226,23 @@ def _native_title(process):
     return process.name
 
 
+def tree_order(nodes):
+    """(position, depth) per pid for (pid, parent pid, sort key) nodes; parents come first."""
+    pids = {pid for pid, _, _ in nodes}
+    children = {}
+    for node in nodes:
+        children.setdefault(node[1] if node[1] in pids else None, []).append(node)
+    order = {}
+
+    def walk(parent, depth):
+        for pid, _, _ in sorted(children.get(parent, []), key=lambda n: n[2]):
+            order[pid] = (len(order), depth)
+            walk(pid, depth + 1)
+
+    walk(None, 0)
+    return order
+
+
 def list_entries(processes):
     """One row per app or native process; apps with several processes also get child rows."""
     groups = {}

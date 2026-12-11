@@ -15,7 +15,7 @@ except (ValueError, ImportError):
     Adw = None
 
 from . import kills, parsers  # noqa: E402
-from .adb import Adb, collect, group_totals, list_entries  # noqa: E402
+from .adb import Adb, collect, group_totals, list_entries, tree_order  # noqa: E402
 from .history import history_blocks  # noqa: E402
 from .ticks import time_ticks  # noqa: E402
 
@@ -335,6 +335,7 @@ class Window(Gtk.ApplicationWindow):
         self.rows = {}
         self.group_rank = {}
         self.expanded = set()
+        self.tree = {}
         self.target = self.compare = None
         self.target_title = self.compare_title = ""
         self.compare_history = deque(maxlen=HISTORY_LENGTH)
@@ -444,7 +445,14 @@ class Window(Gtk.ApplicationWindow):
         self.order.connect("notify::selected", lambda *_: self.on_order_changed())
         controls.append(self.scope)
         controls.append(self.order)
-        sidebar.append(controls)
+        self.tree_button = Gtk.ToggleButton(
+            label="Tree", tooltip_text="Nest each process under the one that started it")
+        self.tree_button.connect("toggled", lambda *_: self.resort())
+        line = Gtk.Box(spacing=6)
+        controls.set_hexpand(True)
+        line.append(controls)
+        line.append(self.tree_button)
+        sidebar.append(line)
 
         self.process_list = Gtk.ListBox()
         self.process_list.add_css_class("navigation-sidebar")
@@ -744,6 +752,8 @@ class Window(Gtk.ApplicationWindow):
             name, size = self.group_rank[entry.group]
             leading = (name,) if by_name else (-size, name)
             own = 0 if by_name else -(self.shown_size(entry) or entry.rss)
+            if entry.child and entry.target.pid in self.tree:
+                own = self.tree[entry.target.pid][0]
             return (*leading, entry.group, entry.child, own, entry.title)
 
         a, b = key(first), key(second)
@@ -774,6 +784,25 @@ class Window(Gtk.ApplicationWindow):
 
     def show(self, row, entry):
         row.update(entry, self.shown_size(entry), self.size_source())
+        depth = self.tree.get(entry.target.pid, (0, 0))[1] if entry.child else 0
+        if depth:
+            row.get_child().set_margin_start(24 + 16 * depth)
+
+    def update_tree(self, entries):
+        self.tree = {}
+        if not self.tree_button.get_active() or not self.latest:
+            return
+        parents = {p.pid: p.ppid for p in self.latest.processes or []}
+        by_name = self.order.get_selected() == NAME_ORDER
+        groups = {}
+        for entry in entries:
+            if entry.child:
+                key = entry.title.lower() if by_name else -(self.shown_size(entry) or entry.rss)
+                groups.setdefault(entry.group, []).append(
+                    (entry.target.pid, parents.get(entry.target.pid), key))
+        for nodes in groups.values():
+            self.tree.update(tree_order(nodes))
+
 
     def rank(self, entry):
         if self.using_pss():
@@ -785,6 +814,7 @@ class Window(Gtk.ApplicationWindow):
         return entry.group_name.lower(), size
 
     def resort(self):
+        self.update_tree([row.entry for row in self.rows.values()])
         for row in self.rows.values():
             self.group_rank[row.entry.group] = self.rank(row.entry)
             self.show(row, row.entry)
@@ -830,6 +860,7 @@ class Window(Gtk.ApplicationWindow):
         # Rows are updated in place so scroll position, selection and clicks survive a refresh.
         for key in self.rows.keys() - {e.key for e in entries}:
             self.process_list.remove(self.rows.pop(key))
+        self.update_tree(entries)
         for entry in entries:
             self.group_rank.setdefault(entry.group, self.rank(entry))
             if entry.key in self.rows:
