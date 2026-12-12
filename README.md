@@ -123,3 +123,7 @@ assertions on specific values will need updating):
         | grep -E 'AGGREGATED|^ *\* |TOTAL:' > tests/samples/procstats.txt
 
 Real dumps contain package names and other device details, so review them before sharing.
+
+## License
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

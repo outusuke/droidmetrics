@@ -14,11 +14,12 @@ try:
 except (ValueError, ImportError):
     Adw = None
 
-from . import kills, parsers  # noqa: E402
+from . import __version__, kills, parsers  # noqa: E402
 from .adb import Adb, collect, group_totals, list_entries, tree_order  # noqa: E402
 from .history import history_blocks  # noqa: E402
 from .ticks import time_ticks  # noqa: E402
 
+WEBSITE = "https://github.com/outusuke/droidmetrics"
 MISSING = "—"
 BLUE, ORANGE, GREEN = (0.21, 0.52, 0.89), (0.90, 0.38, 0.0), (0.15, 0.65, 0.35)
 SYSTEM_MIN_SECONDS = 30
@@ -325,6 +326,18 @@ class Graph(Gtk.Box):
             cr.stroke()
 
 
+def show_about(parent):
+    details = dict(version=__version__, website=WEBSITE, license_type=Gtk.License.GPL_3_0,
+                   copyright="© 2026 outusuke")
+    # Adw.AboutDialog needs libadwaita 1.5; anything older falls back to GTK's own.
+    if Adw and hasattr(Adw, "AboutDialog"):
+        Adw.AboutDialog(application_name="Droid Metrics", developer_name="outusuke",
+                        issue_url=WEBSITE + "/issues", **details).present(parent)
+    else:
+        Gtk.AboutDialog(transient_for=parent, modal=True, program_name="Droid Metrics",
+                        authors=["outusuke"], **details).present()
+
+
 class Window(Gtk.ApplicationWindow):
     def __init__(self, app, adb):
         super().__init__(application=app, title="Droid Metrics", default_width=1100,
@@ -372,6 +385,14 @@ class Window(Gtk.ApplicationWindow):
         wireless = Gtk.Button(label="Wireless…")
         wireless.connect("clicked", self.on_wireless)
         header.pack_start(wireless)
+
+        menu = Gio.Menu()
+        menu.append("About Droid Metrics", "win.about")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
+                                       tooltip_text="Menu"))
+        about = Gio.SimpleAction.new("about", None)
+        about.connect("activate", lambda *_: show_about(self))
+        self.add_action(about)
 
         now = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh now")
         now.connect("clicked", self.on_refresh_now)
